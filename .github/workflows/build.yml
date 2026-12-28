@@ -1,118 +1,340 @@
-// MODUL SAMPLING - revisi logika penanda
-// Penanda: MSB 64 LSB 0 PC 0, cuma aba-aba start awal.
-// Daftar 54 angka tampilan keyboard, PC di script = PC keyboard - 1.
-
-class VoiceSampling {
-  final String nama;
-  final int msb, lsb, pcKeyboard;
-  const VoiceSampling(this.nama, this.msb, this.lsb, this.pcKeyboard);
-  int get pcScript => pcKeyboard - 1;
-  int get bank => msb * 128 + lsb;
-}
-
-const daftar54 = <VoiceSampling>[
-  VoiceSampling('DRUM 420', 62, 0, 3),
-  VoiceSampling('DUT+PLO+JAI', 62, 0, 5),
-  VoiceSampling('KENDANG JAWA', 62, 0, 8),
-  VoiceSampling('RAMPAX', 62, 0, 11),
-  VoiceSampling('Cobra V1', 62, 1, 10),
-  VoiceSampling('Cobra V2', 62, 1, 11),
-  VoiceSampling('DUT 1', 62, 12, 1),
-  VoiceSampling('DUT 2', 62, 12, 2),
-  VoiceSampling('DUT 3', 62, 12, 3),
-  VoiceSampling('DUT 4', 62, 12, 4),
-  VoiceSampling('DUT 5', 62, 12, 5),
-  VoiceSampling('DUT 6', 62, 12, 6),
-  VoiceSampling('DUT 7', 62, 12, 7),
-  VoiceSampling('DUT 8', 62, 12, 8),
-  VoiceSampling('DUT 9', 62, 12, 9),
-  VoiceSampling('DUT 10', 62, 12, 10),
-  VoiceSampling('DUT 11', 62, 12, 11),
-  VoiceSampling('DUT 12', 62, 12, 12),
-  VoiceSampling('DUT 17', 62, 12, 17),
-  VoiceSampling('DUT 19', 62, 12, 19),
-  VoiceSampling('BIJIAN A-Z', 62, 8, 31),
-  VoiceSampling('DJ EFFEC', 63, 0, 1),
-  VoiceSampling('SARON LGM', 63, 0, 4),
-  VoiceSampling('TEROMPET REOG', 63, 0, 5),
-  VoiceSampling('ANGKLUNG LGM', 63, 0, 7),
-  VoiceSampling('BONANG', 63, 0, 8),
-  VoiceSampling('Distorsi', 63, 0, 12),
-  VoiceSampling('GENDER', 63, 0, 13),
-  VoiceSampling('Plur Brass', 63, 0, 14),
-  VoiceSampling('GAMELAN BALI 1', 63, 0, 15),
-  VoiceSampling('KEMPUL', 63, 0, 16),
-  VoiceSampling('BASS NEW', 63, 0, 17),
-  VoiceSampling('Kenong', 63, 0, 21),
-  VoiceSampling('GAMBANG', 63, 0, 22),
-  VoiceSampling('Effec WAV', 63, 0, 24),
-  VoiceSampling('SITER', 63, 0, 28),
-  VoiceSampling('KOPLO 1', 63, 8, 5),
-  VoiceSampling('KOPLO 3', 63, 8, 7),
-  VoiceSampling('KOPLO 4', 63, 8, 8),
-  VoiceSampling('KOPLO 5', 63, 8, 9),
-  VoiceSampling('KOPLO 6', 63, 8, 10),
-  VoiceSampling('KOPLO 7', 63, 8, 11),
-  VoiceSampling('KOPLO 8', 63, 8, 12),
-  VoiceSampling('KOPLO 9', 63, 8, 13),
-  VoiceSampling('KEMPUL 1', 63, 8, 14),
-  VoiceSampling('KEMPUL 3', 63, 8, 16),
-  VoiceSampling('KEMPUL 4', 63, 8, 17),
-  VoiceSampling('KEMPUL 5', 63, 8, 18),
-  VoiceSampling('KEMPUL 6', 63, 8, 19),
-  VoiceSampling('KEMPUL 7', 63, 8, 20),
-  VoiceSampling('KEMPUL 8', 63, 8, 21),
-  VoiceSampling('KEMPUL 9', 63, 8, 22),
-  VoiceSampling('KEMPUL 10', 63, 8, 23),
-  VoiceSampling('RHYTEM', 63, 8, 29),
-];
-
-class ModulSampling {
-  // channel yang sudah kena penanda, tandanya tidak dicabut
-  final Set<int> channelSampling = {};
-  // channel yang sedang bunyi dari HP
-  final Set<int> channelAktif = {};
-
-  final void Function(String) log;
-  final void Function(int ch, int bank, int prog) pilihPreset;
-  ModulSampling(this.log, this.pilihPreset);
-
-  // ch = channel tampilan PC, contoh ch9 = RHY2 di keyboard
-  // pc = PC yang diterima script, sudah minus 1 dari keyboard
-  void prosesLabel(int ch, int msb, int lsb, int pc) {
-    // 1. Penanda: aba-aba start, tandai channel, selesai.
-    //    Penanda datang lagi di tengah diabaikan, tidak kemakan label.
-    if (msb == 64 && lsb == 0 && pc == 0) {
-      channelSampling.add(ch);
-      log('ch$ch penanda 64/0/0, track sampling start');
-      return;
-    }
-
-    // 2. Channel belum tertandai: bukan urusan HP, keyboard yang bunyi.
-    if (!channelSampling.contains(ch)) {
-      log('ch$ch voice bawaan $msb/$lsb/$pc, HP diam');
-      return;
-    }
-
-    // 3. Channel sudah tertandai: label diikuti terus,
-    //    tidak perlu penanda lagi tiap label ganti.
-    for (final v in daftar54) {
-      if (v.msb == msb && v.lsb == lsb && v.pcScript == pc) {
-        channelAktif.add(ch);
-        pilihPreset(ch, v.bank, v.pcScript);
-        log('ch$ch label asli $msb/$lsb/$pc cocok ${v.nama}, '
-            'preset bank ${v.bank} prog ${v.pcScript} kepilih, HP bunyi');
-        return;
-      }
-    }
-
-    // 4. Label tidak ada di daftar 54: voice bawaan di tengah track.
-    //    HP diam, keyboard bunyi, tapi tanda channel tidak dicabut,
-    //    label sampling berikutnya HP langsung bunyi lagi.
-    channelAktif.remove(ch);
-    log('ch$ch label $msb/$lsb/$pc tidak ada di daftar, '
-        'voice bawaan keyboard bunyi, HP diam');
-  }
-
-  bool bolehBunyi(int ch) => channelAktif.contains(ch);
-}
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Buat program
+        run: |
+          flutter create --platforms=android --org com.modul app
+          cd app
+          flutter pub add flutter_midi_pro file_picker
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle.kts
+          sed -i 's|</manifest>|<uses-feature android:name="android.software.midi" android:required="false"/><uses-feature android:name="android.hardware.usb.host" android:required="false"/></manifest>|' android/app/src/main/AndroidManifest.xml
+          cat > android/app/src/main/kotlin/com/modul/app/MainActivity.kt <<'KOTLIN'
+          package com.modul.app
+          import android.content.Context
+          import android.media.midi.*
+          import android.os.Handler
+          import android.os.Looper
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.EventChannel
+          import io.flutter.plugin.common.MethodChannel
+          class MainActivity: FlutterActivity() {
+            private var sink: EventChannel.EventSink? = null
+            private var port: MidiOutputPort? = null
+            override fun configureFlutterEngine(engine: FlutterEngine) {
+              super.configureFlutterEngine(engine)
+              EventChannel(engine.dartExecutor.binaryMessenger, "midi/events").setStreamHandler(object: EventChannel.StreamHandler {
+                override fun onListen(a: Any?, s: EventChannel.EventSink?) { sink = s }
+                override fun onCancel(a: Any?) { sink = null }
+              })
+              MethodChannel(engine.dartExecutor.binaryMessenger, "midi/cmd").setMethodCallHandler { call, result ->
+                if (call.method == "connect") {
+                  val mm = getSystemService(Context.MIDI_SERVICE) as MidiManager
+                  val dev = mm.devices.firstOrNull { it.outputPortCount > 0 }
+                  if (dev == null) { result.success("Tidak ada MIDI. Cek kabel OTG."); return@setMethodCallHandler }
+                  mm.openDevice(dev, { opened ->
+                    if (opened == null) { Handler(Looper.getMainLooper()).post { result.success("MIDI gagal dibuka") }; return@openDevice }
+                    port = opened.openOutputPort(0)
+                    port?.connect(object: MidiReceiver() {
+                      override fun onSend(msg: ByteArray, offset: Int, count: Int, ts: Long) {
+                        val data = msg.copyOfRange(offset, offset + count)
+                        Handler(Looper.getMainLooper()).post { sink?.success(data) }
+                      }
+                    })
+                    Handler(Looper.getMainLooper()).post { result.success("MIDI nyambung: " + dev.properties.getString(MidiDeviceInfo.PROPERTY_NAME)) }
+                  }, Handler(Looper.getMainLooper()))
+                } else result.notImplemented()
+              }
+            }
+          }
+          KOTLIN
+          cat > lib/main.dart <<'DART'
+          import 'dart:async';
+          import 'dart:io';
+          import 'dart:typed_data';
+          import 'package:flutter/material.dart';
+          import 'package:flutter/services.dart';
+          import 'package:file_picker/file_picker.dart';
+          import 'package:flutter_midi_pro/flutter_midi_pro.dart';
+          // [label asli msb,lsb,prog, alamat SF2 master tipe,msb,prog]
+          // PC versi kabel, kurang 1 dari versi keyboard di kunci
+          const daftar = [
+            [62,0,2,62,0,2],[62,0,4,62,0,4],[62,0,7,62,0,7],[62,0,10,62,0,10],
+            [62,1,9,62,1,9],[62,1,10,62,1,10],[62,12,0,62,12,0],[62,12,1,62,12,1],
+            [62,12,2,62,12,2],[62,12,3,62,12,3],[62,12,4,62,12,4],[62,12,5,62,12,5],
+            [62,12,6,62,12,6],[62,12,7,62,12,7],[62,12,8,62,12,8],[62,12,9,62,12,9],
+            [62,12,10,62,12,10],[62,12,11,62,12,11],[62,12,16,62,12,16],[62,12,18,62,12,18],
+            [62,8,30,62,8,30],[63,0,0,63,0,0],[63,0,3,63,0,3],[63,0,4,63,0,4],
+            [63,0,6,63,0,6],[63,0,7,63,0,7],[63,0,11,63,0,11],[63,0,12,63,0,12],
+            [63,0,13,63,0,13],[63,0,14,63,0,14],[63,0,15,63,0,15],[63,0,16,63,0,16],
+            [63,0,20,63,0,20],[63,0,21,63,0,21],[63,0,23,63,0,23],[63,0,27,63,0,27],
+            [63,8,4,63,8,4],[63,8,6,63,8,6],[63,8,7,63,8,7],[63,8,8,63,8,8],
+            [63,8,9,63,8,9],[63,8,10,63,8,10],[63,8,11,63,8,11],[63,8,12,63,8,12],
+            [63,8,13,63,8,13],[63,8,15,63,8,15],[63,8,16,63,8,16],[63,8,17,63,8,17],
+            [63,8,18,63,8,18],[63,8,19,63,8,19],[63,8,20,63,8,20],[63,8,21,63,8,21],
+            [63,8,22,63,8,22],[63,8,28,63,8,28],
+          ];
+          void main() => runApp(const MaterialApp(home: Home()));
+          class Home extends StatefulWidget { const Home({super.key}); @override State<Home> createState() => _Home(); }
+          class _Home extends State<Home> {
+            final synth = MidiPro();
+            int? sfId;
+            String log = 'Siap. Pilih SF2 master, Hubungkan MIDI, play style.';
+            final bank = <int, List<int?>>{};
+            final aktif = <int, bool>{};
+            final menunggu = <int, bool>{};
+            final tertandai = <int, bool>{};
+            final bunyi = <int, Set<int>>{};
+            final presetAda = <String>{};
+            int? running;
+            void tulis(String t) => setState(() => log += '\n$t');
+            @override void initState() {
+              super.initState();
+              const EventChannel('midi/events').receiveBroadcastStream().listen((e) {
+                if (e is Uint8List) terima(e);
+              });
+            }
+            Future<void> pilihSf2() async {
+              try {
+                final files = await FilePicker.pickFiles(type: FileType.any);
+                final path = files.isEmpty ? null : files.single.path;
+                if (path == null) return;
+                tulis('Memuat SF2 ...');
+                await synth.init(sampleRate: 48000, bufferSize: 64, polyphony: 64);
+                sfId = await synth.loadSoundfontFile(filePath: path, bank: 62, program: 2);
+                final presets = await synth.getPresets(sfId!);
+                presetAda.clear();
+                for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
+                tulis('SF2 siap. Preset kebaca: ${presets.length}');
+                for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
+                tulis('Sekarang Hubungkan MIDI.');
+              } catch (e) { tulis('ERROR SF2: $e'); }
+            }
+            Future<void> hubungMidi() async {
+              try {
+                final r = await const MethodChannel('midi/cmd').invokeMethod<String>('connect');
+                tulis(r ?? 'MIDI tidak menjawab');
+              } catch (e) { tulis('ERROR MIDI: $e'); }
+            }
+            // ---- Convert Style: sisipkan penanda 64/0/0 di depan label asli ----
+            // Label asli TIDAK diganti, tetap utuh di belakang penanda.
+            Future<void> convertStyle() async {
+              try {
+                final files = await FilePicker.pickFiles(type: FileType.any);
+                final path = files.isEmpty ? null : files.single.path;
+                if (path == null) return;
+                final asli = await File(path).readAsBytes();
+                final hasil = convertBytes(asli);
+                if (hasil == null) { tulis('Convert gagal: file bukan style/MIDI yang kebaca'); return; }
+                final nama = files.single.name;
+                final titik = nama.lastIndexOf('.');
+                final namaBaru = titik > 0 ? '${nama.substring(0, titik)}_MODUL${nama.substring(titik)}' : '${nama}_MODUL';
+                final simpan = await FilePicker.saveFile(fileName: namaBaru, bytes: hasil.bytes);
+                tulis('Convert beres: ${hasil.diganti} label sampling dikasih penanda 64/0/0 di depannya.');
+                tulis(simpan == null ? 'Penyimpanan dibatalkan' : 'Tersimpan: $simpan');
+              } catch (e) { tulis('ERROR Convert: $e'); }
+            }
+            ({Uint8List bytes, int diganti})? convertBytes(Uint8List data) {
+              if (data.length < 14 || String.fromCharCodes(data.sublist(0, 4)) != 'MThd') return null;
+              final out = BytesBuilder();
+              var pos = 0, diganti = 0;
+              int u32(int p) => (data[p] << 24) | (data[p+1] << 16) | (data[p+2] << 8) | data[p+3];
+              while (pos + 8 <= data.length) {
+                final id = String.fromCharCodes(data.sublist(pos, pos + 4));
+                final len = u32(pos + 4);
+                if (pos + 8 + len > data.length) break;
+                final isi = data.sublist(pos + 8, pos + 8 + len);
+                if (id == 'MTrk') {
+                  final r = convertTrack(isi);
+                  diganti += r.diganti;
+                  out.add(data.sublist(pos, pos + 4));
+                  out.add([(r.bytes.length >> 24) & 255, (r.bytes.length >> 16) & 255, (r.bytes.length >> 8) & 255, r.bytes.length & 255]);
+                  out.add(r.bytes);
+                } else {
+                  out.add(data.sublist(pos, pos + 8 + len));
+                }
+                pos += 8 + len;
+              }
+              if (pos < data.length) out.add(data.sublist(pos));
+              return (bytes: out.toBytes(), diganti: diganti);
+            }
+            ({Uint8List bytes, int diganti}) convertTrack(Uint8List t) {
+              final ev = <List<int>>[];
+              final info = <List<int>>[]; // [status, d1, d2]
+              var i = 0, run = 0;
+              while (i < t.length) {
+                final mulai = i;
+                while (i < t.length && t[i] >= 0x80) i++;
+                i++;
+                if (i > t.length) break;
+                var status = t[i];
+                if (status >= 0x80) { i++; if (status < 0xF0) run = status; }
+                else status = run;
+                int d1 = -1, d2 = -1;
+                if (status == 0xFF) {
+                  if (i >= t.length) break;
+                  i++;
+                  var n = 0;
+                  while (i < t.length) { final b = t[i++]; n = (n << 7) | (b & 0x7F); if (b < 0x80) break; }
+                  i += n;
+                } else if (status == 0xF0 || status == 0xF7) {
+                  var n = 0;
+                  while (i < t.length) { final b = t[i++]; n = (n << 7) | (b & 0x7F); if (b < 0x80) break; }
+                  i += n;
+                } else {
+                  final hi = status & 0xF0;
+                  final need = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
+                  if (i + need > t.length) break;
+                  d1 = t[i]; if (need == 2) d2 = t[i + 1];
+                  i += need;
+                }
+                ev.add(t.sublist(mulai, i).toList());
+                info.add([status, d1, d2]);
+              }
+              var diganti = 0;
+              final msb = <int, int>{}, lsb = <int, int>{};
+              final idxMsb = <int, int>{};
+              final sisip = <int, List<List<int>>>{}; // posisi event -> penanda
+              for (var k = 0; k < ev.length; k++) {
+                final status = info[k][0], hi = status & 0xF0, ch = status & 0x0F;
+                if (hi == 0xB0 && info[k][1] == 0) { msb[ch] = info[k][2]; idxMsb[ch] = k; }
+                else if (hi == 0xB0 && info[k][1] == 32) { lsb[ch] = info[k][2]; }
+                else if (hi == 0xC0 && msb.containsKey(ch)) {
+                  final m = msb[ch]!, l = lsb[ch] ?? 0, p = info[k][1];
+                  final cocok = daftar.any((d) => d[0] == m && d[1] == l && d[2] == p);
+                  if (cocok && idxMsb[ch] != null) {
+                    // penanda satu 64/0/0, delta 0, ditaruh sebelum label asli
+                    sisip[idxMsb[ch]!] = [
+                      [0, 0xB0 | ch, 0, 64],
+                      [0, 0xB0 | ch, 32, 0],
+                      [0, 0xC0 | ch, 0],
+                    ];
+                    diganti++;
+                  }
+                  msb.remove(ch); lsb.remove(ch); idxMsb.remove(ch);
+                }
+              }
+              final out = BytesBuilder();
+              for (var k = 0; k < ev.length; k++) {
+                if (sisip.containsKey(k)) { for (final s in sisip[k]!) out.add(s); }
+                out.add(ev[k]);
+              }
+              return (bytes: out.toBytes(), diganti: diganti);
+            }
+            void terima(Uint8List data) {
+              var i = 0;
+              while (i < data.length) {
+                var status = data[i];
+                if (status < 0x80) {
+                  if (running == null) return;
+                  status = running!;
+                } else { i++; if (status < 0xF0) running = status; else continue; }
+                final hi = status & 0xF0, ch = status & 0x0F;
+                final need = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
+                if (i + need > data.length) return;
+                final d1 = data[i], d2 = need == 2 ? data[i + 1] : 0;
+                i += need;
+                proses(hi, ch, d1, d2);
+              }
+            }
+            void pilihPreset(int ch, int tipe, int msbSf, int prog) {
+              // alamat SF2 = label asli itu sendiri: bank MSB x 128 + LSB
+              final bankSf = tipe * 128 + msbSf;
+              if (presetAda.contains('$bankSf/$prog')) {
+                synth.selectInstrument(sfId: sfId!, channel: ch, bank: bankSf, program: prog);
+                tulis('ch${ch + 1} -> preset bank $bankSf prog $prog');
+              } else {
+                tulis('ch${ch + 1} preset $tipe/$msbSf/$prog TIDAK ADA di SF2');
+              }
+            }
+            void proses(int hi, int ch, int d1, int d2) {
+              if (sfId == null) return;
+              if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
+              if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
+              if (hi == 0xC0) {
+                final b = bank[ch] ?? [null, null];
+                bank[ch] = [null, null];
+                final msb = b[0], lsb = b[1] ?? 0;
+                // Penanda satu 64/0/0: aba-aba start, label asli menyusul.
+                // Datang berapa kali pun tetap aba-aba, tidak kemakan label.
+                if (msb == 64 && lsb == 0 && d1 == 0) {
+                  menunggu[ch] = true;
+                  tertandai[ch] = true;
+                  tulis('ch${ch + 1} penanda 64/0/0, menunggu label asli');
+                  return;
+                }
+                // Channel sudah tertandai: label diikuti terus,
+                // tidak perlu penanda lagi tiap label ganti.
+                if (menunggu[ch] == true || tertandai[ch] == true) {
+                  menunggu[ch] = false;
+                  final urut = daftar.indexWhere((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
+                  if (urut >= 0) {
+                    aktif[ch] = true;
+                    final d = daftar[urut];
+                    tulis('ch${ch + 1} label asli $msb/$lsb/$d1 cocok daftar');
+                    pilihPreset(ch, d[3], d[4], d[5]);
+                  } else {
+                    // Voice bawaan di tengah track: HP diam, keyboard bunyi,
+                    // tanda channel tidak dicabut.
+                    aktif[ch] = false;
+                    tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
+                  }
+                } else if (msb != null) {
+                  aktif[ch] = false;
+                  tulis('ch${ch + 1} voice bawaan $msb/$lsb/$d1, HP diam');
+                }
+                return;
+              }
+              if (hi == 0x80 || (hi == 0x90 && d2 == 0)) {
+                if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
+                return;
+              }
+              if (aktif[ch] != true) return;
+              if (hi == 0x90 && d2 > 0) {
+                (bunyi[ch] ??= {}).add(d1);
+                synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
+              } else if (hi == 0xB0) {
+                if (d1 == 91 || d1 == 93) return;
+                if (d1 == 7 && d2 == 0) return;
+                synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: d2);
+              } else if (hi == 0xE0) {
+                synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
+              }
+            }
+            @override Widget build(BuildContext context) => Scaffold(
+              backgroundColor: const Color(0xFF111111),
+              body: SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
+                const Text('Modul Sampling APK', style: TextStyle(color: Colors.white, fontSize: 22)),
+                const SizedBox(height: 16),
+                ElevatedButton(onPressed: pilihSf2, child: const Text('1. Pilih SF2 Master')),
+                const SizedBox(height: 10),
+                ElevatedButton(onPressed: hubungMidi, child: const Text('2. Hubungkan MIDI')),
+                const SizedBox(height: 10),
+                ElevatedButton(onPressed: convertStyle, child: const Text('3. Convert Style')),
+                const SizedBox(height: 16),
+                Expanded(child: Container(width: double.infinity, padding: const EdgeInsets.all(12),
+                  color: const Color(0xFF222222),
+                  child: SingleChildScrollView(child: Text(log, style: const TextStyle(color: Colors.white))))),
+              ]))),
+            );
+          }
+          DART
+      - name: Compile APK
+        run: cd app && flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modul-sampling-apk
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
