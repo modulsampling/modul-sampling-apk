@@ -127,8 +127,8 @@ jobs:
                 tulis(r ?? 'MIDI tidak menjawab');
               } catch (e) { tulis('ERROR MIDI: $e'); }
             }
-            // Convert Style tetap ada, tapi sekarang tidak wajib.
-            // Label di daftar langsung dianggap sampling, tanpa penanda.
+            // Convert Style: sisipkan penanda satu 64/0/0 di depan label asli
+            // track sampling. Label asli tetap utuh, not tidak digeser.
             Future<void> convertStyle() async {
               try {
                 final files = await FilePicker.pickFiles(type: FileType.any);
@@ -265,13 +265,13 @@ jobs:
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
                 final msb = b[0], lsb = b[1] ?? 0;
-                // Penanda lama 64/0/0 diabaikan, tidak jadi syarat lagi.
+                // Penanda satu 64/0/0: aba-aba start awal.
+                // Bukan syarat bunyi, bunyi tetap ikut label asli sesudahnya.
                 if (msb == 64 && lsb == 0 && d1 == 0) {
-                  tulis('ch${ch + 1} penanda 64/0/0 diabaikan');
+                  tulis('ch${ch + 1} penanda 64/0/0, aba-aba start');
                   return;
                 }
-                // Ada di daftar 54 berarti voice sampling, langsung bunyi.
-                // Tidak ada di daftar, HP diam.
+                // Label asli dibaca lengkap, cocok daftar 54 berarti sampling.
                 final urut = daftar.indexWhere((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
                 if (urut >= 0) {
                   aktif[ch] = true;
