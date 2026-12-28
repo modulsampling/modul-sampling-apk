@@ -69,8 +69,8 @@ jobs:
           import 'package:flutter/services.dart';
           import 'package:file_picker/file_picker.dart';
           import 'package:flutter_midi_pro/flutter_midi_pro.dart';
-          // [label asli msb,lsb,prog, alamat SF2 master tipe,msb,prog]
-          // PC versi kabel, kurang 1 dari versi keyboard di kunci
+          // Daftar 54 voice sampling dari tampilan keyboard, PC sudah dikurangi 1 semua.
+          // [label msb,lsb,prog, alamat SF2 msb,lsb,prog]
           const daftar = [
             [62,0,2,62,0,2],[62,0,4,62,0,4],[62,0,7,62,0,7],[62,0,10,62,0,10],
             [62,1,9,62,1,9],[62,1,10,62,1,10],[62,12,0,62,12,0],[62,12,1,62,12,1],
@@ -95,8 +95,6 @@ jobs:
             String log = 'Siap. Pilih SF2 master, Hubungkan MIDI, play style.';
             final bank = <int, List<int?>>{};
             final aktif = <int, bool>{};
-            final menunggu = <int, bool>{};
-            final tertandai = <int, bool>{};
             final bunyi = <int, Set<int>>{};
             final presetAda = <String>{};
             int? running;
@@ -129,8 +127,8 @@ jobs:
                 tulis(r ?? 'MIDI tidak menjawab');
               } catch (e) { tulis('ERROR MIDI: $e'); }
             }
-            // ---- Convert Style: sisipkan penanda 64/0/0 di depan label asli ----
-            // Label asli TIDAK diganti, tetap utuh di belakang penanda.
+            // Convert Style tetap ada, tapi sekarang tidak wajib.
+            // Label di daftar langsung dianggap sampling, tanpa penanda.
             Future<void> convertStyle() async {
               try {
                 final files = await FilePicker.pickFiles(type: FileType.any);
@@ -173,7 +171,7 @@ jobs:
             }
             ({Uint8List bytes, int diganti}) convertTrack(Uint8List t) {
               final ev = <List<int>>[];
-              final info = <List<int>>[]; // [status, d1, d2]
+              final info = <List<int>>[];
               var i = 0, run = 0;
               while (i < t.length) {
                 final mulai = i;
@@ -207,7 +205,7 @@ jobs:
               var diganti = 0;
               final msb = <int, int>{}, lsb = <int, int>{};
               final idxMsb = <int, int>{};
-              final sisip = <int, List<List<int>>>{}; // posisi event -> penanda
+              final sisip = <int, List<List<int>>>{};
               for (var k = 0; k < ev.length; k++) {
                 final status = info[k][0], hi = status & 0xF0, ch = status & 0x0F;
                 if (hi == 0xB0 && info[k][1] == 0) { msb[ch] = info[k][2]; idxMsb[ch] = k; }
@@ -216,7 +214,6 @@ jobs:
                   final m = msb[ch]!, l = lsb[ch] ?? 0, p = info[k][1];
                   final cocok = daftar.any((d) => d[0] == m && d[1] == l && d[2] == p);
                   if (cocok && idxMsb[ch] != null) {
-                    // penanda satu 64/0/0, delta 0, ditaruh sebelum label asli
                     sisip[idxMsb[ch]!] = [
                       [0, 0xB0 | ch, 0, 64],
                       [0, 0xB0 | ch, 32, 0],
@@ -250,14 +247,14 @@ jobs:
                 proses(hi, ch, d1, d2);
               }
             }
-            void pilihPreset(int ch, int tipe, int msbSf, int prog) {
+            void pilihPreset(int ch, int msbSf, int lsbSf, int prog) {
               // alamat SF2 = label asli itu sendiri: bank MSB x 128 + LSB
-              final bankSf = tipe * 128 + msbSf;
+              final bankSf = msbSf * 128 + lsbSf;
               if (presetAda.contains('$bankSf/$prog')) {
                 synth.selectInstrument(sfId: sfId!, channel: ch, bank: bankSf, program: prog);
                 tulis('ch${ch + 1} -> preset bank $bankSf prog $prog');
               } else {
-                tulis('ch${ch + 1} preset $tipe/$msbSf/$prog TIDAK ADA di SF2');
+                tulis('ch${ch + 1} preset $msbSf/$lsbSf/$prog TIDAK ADA di SF2');
               }
             }
             void proses(int hi, int ch, int d1, int d2) {
@@ -268,33 +265,22 @@ jobs:
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
                 final msb = b[0], lsb = b[1] ?? 0;
-                // Penanda satu 64/0/0: aba-aba start, label asli menyusul.
-                // Datang berapa kali pun tetap aba-aba, tidak kemakan label.
+                // Penanda lama 64/0/0 diabaikan, tidak jadi syarat lagi.
                 if (msb == 64 && lsb == 0 && d1 == 0) {
-                  menunggu[ch] = true;
-                  tertandai[ch] = true;
-                  tulis('ch${ch + 1} penanda 64/0/0, menunggu label asli');
+                  tulis('ch${ch + 1} penanda 64/0/0 diabaikan');
                   return;
                 }
-                // Channel sudah tertandai: label diikuti terus,
-                // tidak perlu penanda lagi tiap label ganti.
-                if (menunggu[ch] == true || tertandai[ch] == true) {
-                  menunggu[ch] = false;
-                  final urut = daftar.indexWhere((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
-                  if (urut >= 0) {
-                    aktif[ch] = true;
-                    final d = daftar[urut];
-                    tulis('ch${ch + 1} label asli $msb/$lsb/$d1 cocok daftar');
-                    pilihPreset(ch, d[3], d[4], d[5]);
-                  } else {
-                    // Voice bawaan di tengah track: HP diam, keyboard bunyi,
-                    // tanda channel tidak dicabut.
-                    aktif[ch] = false;
-                    tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
-                  }
+                // Ada di daftar 54 berarti voice sampling, langsung bunyi.
+                // Tidak ada di daftar, HP diam.
+                final urut = daftar.indexWhere((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
+                if (urut >= 0) {
+                  aktif[ch] = true;
+                  final d = daftar[urut];
+                  tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
+                  pilihPreset(ch, d[3], d[4], d[5]);
                 } else if (msb != null) {
                   aktif[ch] = false;
-                  tulis('ch${ch + 1} voice bawaan $msb/$lsb/$d1, HP diam');
+                  tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
                 }
                 return;
               }
