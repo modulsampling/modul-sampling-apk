@@ -69,7 +69,7 @@ jobs:
           import 'package:flutter/services.dart';
           import 'package:file_picker/file_picker.dart';
           import 'package:flutter_midi_pro/flutter_midi_pro.dart';
-          // [label asli msb,lsb,prog, preset SF2 tipe,msb,prog] urut = penanda 64-000-001 dst
+          // [label asli msb,lsb,prog, alamat SF2 master tipe,msb,prog]
           const daftar = [
             [64,0,0,62,0,2],[64,0,1,62,0,4],[64,0,3,62,0,7],[64,0,16,62,0,10],
             [64,0,32,62,1,9],[64,0,35,62,1,10],[64,0,36,62,12,0],[64,0,37,62,12,1],
@@ -94,6 +94,7 @@ jobs:
             String log = 'Siap. Pilih SF2 master, Hubungkan MIDI, play style.';
             final bank = <int, List<int?>>{};
             final aktif = <int, bool>{};
+            final menunggu = <int, bool>{};
             final bunyi = <int, Set<int>>{};
             final presetAda = <String>{};
             int? running;
@@ -126,7 +127,8 @@ jobs:
                 tulis(r ?? 'MIDI tidak menjawab');
               } catch (e) { tulis('ERROR MIDI: $e'); }
             }
-            // ---- Convert Style: label sampling -> penanda 64-000-001..054 ----
+            // ---- Convert Style: sisipkan penanda 64/0/0 di depan label asli ----
+            // Label asli TIDAK diganti, tetap utuh di belakang penanda.
             Future<void> convertStyle() async {
               try {
                 final files = await FilePicker.pickFiles(type: FileType.any);
@@ -139,7 +141,7 @@ jobs:
                 final titik = nama.lastIndexOf('.');
                 final namaBaru = titik > 0 ? '${nama.substring(0, titik)}_MODUL${nama.substring(titik)}' : '${nama}_MODUL';
                 final simpan = await FilePicker.saveFile(fileName: namaBaru, bytes: hasil.bytes);
-                tulis('Convert beres: ${hasil.diganti} label sampling jadi penanda telepon.');
+                tulis('Convert beres: ${hasil.diganti} label sampling dikasih penanda 64/0/0 di depannya.');
                 tulis(simpan == null ? 'Penyimpanan dibatalkan' : 'Tersimpan: $simpan');
               } catch (e) { tulis('ERROR Convert: $e'); }
             }
@@ -168,22 +170,21 @@ jobs:
               return (bytes: out.toBytes(), diganti: diganti);
             }
             ({Uint8List bytes, int diganti}) convertTrack(Uint8List t) {
-              // baca semua event dulu, biar bank select sebelum program bisa ikut diganti
-              final ev = <List<int>>[]; // [delta..., status, data...] disimpan mentah per event
-              final info = <List<int>>[]; // [status, d1, d2, posisi d2 di ev]
+              final ev = <List<int>>[];
+              final info = <List<int>>[]; // [status, d1, d2]
               var i = 0, run = 0;
               while (i < t.length) {
                 final mulai = i;
                 while (i < t.length && t[i] >= 0x80) i++;
-                i++; // byte terakhir delta
+                i++;
                 if (i > t.length) break;
                 var status = t[i];
                 if (status >= 0x80) { i++; if (status < 0xF0) run = status; }
                 else status = run;
-                int d1 = -1, d2 = -1, posD2 = -1;
+                int d1 = -1, d2 = -1;
                 if (status == 0xFF) {
                   if (i >= t.length) break;
-                  i++; // tipe meta
+                  i++;
                   var n = 0;
                   while (i < t.length) { final b = t[i++]; n = (n << 7) | (b & 0x7F); if (b < 0x80) break; }
                   i += n;
@@ -195,34 +196,40 @@ jobs:
                   final hi = status & 0xF0;
                   final need = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
                   if (i + need > t.length) break;
-                  d1 = t[i]; if (need == 2) { d2 = t[i + 1]; posD2 = (i + 1) - mulai; }
-                  else posD2 = i - mulai;
+                  d1 = t[i]; if (need == 2) d2 = t[i + 1];
                   i += need;
                 }
                 ev.add(t.sublist(mulai, i).toList());
-                info.add([status, d1, d2, posD2]);
+                info.add([status, d1, d2]);
               }
               var diganti = 0;
               final msb = <int, int>{}, lsb = <int, int>{};
-              final idxMsb = <int, int>{}, idxLsb = <int, int>{};
+              final idxMsb = <int, int>{};
+              final sisip = <int, List<List<int>>>{}; // posisi event -> penanda
               for (var k = 0; k < ev.length; k++) {
                 final status = info[k][0], hi = status & 0xF0, ch = status & 0x0F;
                 if (hi == 0xB0 && info[k][1] == 0) { msb[ch] = info[k][2]; idxMsb[ch] = k; }
-                else if (hi == 0xB0 && info[k][1] == 32) { lsb[ch] = info[k][2]; idxLsb[ch] = k; }
+                else if (hi == 0xB0 && info[k][1] == 32) { lsb[ch] = info[k][2]; }
                 else if (hi == 0xC0 && msb.containsKey(ch)) {
                   final m = msb[ch]!, l = lsb[ch] ?? 0, p = info[k][1];
-                  final urut = daftar.indexWhere((d) => d[0] == m && d[1] == l && d[2] == p);
-                  if (urut >= 0) {
-                    if (idxMsb[ch] != null) ev[idxMsb[ch]!][info[idxMsb[ch]!][3]] = 64;
-                    if (idxLsb[ch] != null) ev[idxLsb[ch]!][info[idxLsb[ch]!][3]] = 0;
-                    ev[k][info[k][3]] = urut; // tampil di keyboard jadi 001..054
+                  final cocok = daftar.any((d) => d[0] == m && d[1] == l && d[2] == p);
+                  if (cocok && idxMsb[ch] != null) {
+                    // penanda satu 64/0/0, delta 0, ditaruh sebelum label asli
+                    sisip[idxMsb[ch]!] = [
+                      [0, 0xB0 | ch, 0, 64],
+                      [0, 0xB0 | ch, 32, 0],
+                      [0, 0xC0 | ch, 0],
+                    ];
                     diganti++;
                   }
-                  msb.remove(ch); lsb.remove(ch); idxMsb.remove(ch); idxLsb.remove(ch);
+                  msb.remove(ch); lsb.remove(ch); idxMsb.remove(ch);
                 }
               }
               final out = BytesBuilder();
-              for (final e in ev) out.add(e);
+              for (var k = 0; k < ev.length; k++) {
+                if (sisip.containsKey(k)) { for (final s in sisip[k]!) out.add(s); }
+                out.add(ev[k]);
+              }
               return (bytes: out.toBytes(), diganti: diganti);
             }
             void terima(Uint8List data) {
@@ -260,23 +267,25 @@ jobs:
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
                 final msb = b[0], lsb = b[1] ?? 0;
-                if (msb == 0 && lsb == 0 && d1 == 124) { tulis('ch${ch + 1} penanda telephone, aba-aba saja'); return; }
-                if (msb == 64 && lsb == 0 && d1 < daftar.length) {
-                  // penanda telepon hasil convert: 64-000-001 = d1 0
-                  aktif[ch] = true;
-                  final d = daftar[d1];
-                  tulis('ch${ch + 1} penanda 64-000-${(d1 + 1).toString().padLeft(3, '0')} = sampling ${d[0]}/${d[1]}/${d[2]}');
-                  pilihPreset(ch, d[3], d[4], d[5]);
-                } else if (msb == 62 || msb == 63) {
-                  aktif[ch] = true;
-                  final kandidat = [msb! * 128 + lsb, msb, lsb];
-                  int? ketemu;
-                  for (final k in kandidat) { if (presetAda.contains('$k/$d1')) { ketemu = k; break; } }
-                  if (ketemu != null) {
-                    synth.selectInstrument(sfId: sfId!, channel: ch, bank: ketemu, program: d1);
-                    tulis('ch${ch + 1} sampling $msb/$lsb/$d1 -> preset bank $ketemu prog $d1');
+                // Penanda satu 64/0/0: aba-aba start, label asli menyusul di belakangnya.
+                // Kalau channel ini belum menunggu, 64/0/0 ini penandanya.
+                // Kalau sudah menunggu, 64/0/0 ini label aslinya (voice pertama di daftar).
+                if (msb == 64 && lsb == 0 && d1 == 0 && menunggu[ch] != true) {
+                  menunggu[ch] = true;
+                  tulis('ch${ch + 1} penanda 64/0/0, menunggu label asli');
+                  return;
+                }
+                if (menunggu[ch] == true) {
+                  menunggu[ch] = false;
+                  final urut = daftar.indexWhere((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
+                  if (urut >= 0) {
+                    aktif[ch] = true;
+                    final d = daftar[urut];
+                    tulis('ch${ch + 1} label asli $msb/$lsb/$d1 cocok daftar');
+                    pilihPreset(ch, d[3], d[4], d[5]);
                   } else {
-                    tulis('ch${ch + 1} sampling $msb/$lsb/$d1 TIDAK ADA di SF2');
+                    aktif[ch] = false;
+                    tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
                   }
                 } else if (msb != null) {
                   aktif[ch] = false;
