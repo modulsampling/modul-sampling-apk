@@ -138,7 +138,7 @@ jobs:
                 tulis('Memuat SF2 bass ...');
                 await siapkanSynth();
                 // BASS NEW 63-000-016 bahasa script, bank SF2 = 63 x 128 + 0
-                sfBassId = await synth.loadSoundfontFile(filePath: path, bank: 8064, program: 16);
+                sfBassId = await synth.loadSoundfontFile(filePath: path, bank:0, program:0);
                 final presets = await synth.getPresets(sfBassId!);
                 presetBassAda.clear();
                 for (final p in presets) { presetBassAda.add('${p.bank}/${p.program}'); }
