@@ -72,9 +72,11 @@ jobs:
           class _Home extends State<Home> {
             final synth = MidiPro();
             int? sfId;
-            String log = 'Siap. Pilih SF2 Drum420, Hubungkan MIDI, play bareng piano.';
+            String log = 'Siap. Pilih SF2 master, Hubungkan MIDI, play style.';
             final bank = <int, List<int?>>{};
-            final aktif = <int, bool>{8: true, 9: true, 10: true};
+            final aktif = <int, bool>{};
+            final bunyi = <int, Set<int>>{};
+            final presetAda = <String>{};
             int? running;
             void tulis(String t) => setState(() => log += '\n$t');
             @override void initState() {
@@ -91,7 +93,12 @@ jobs:
                 tulis('Memuat SF2 ...');
                 await synth.init(sampleRate: 48000, bufferSize: 64, polyphony: 64);
                 sfId = await synth.loadSoundfontFile(filePath: path, bank: 62, program: 2);
-                tulis('SF2 siap, Drum420 62/000/2. Sekarang Hubungkan MIDI.');
+                final presets = await synth.getPresets(sfId!);
+                presetAda.clear();
+                for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
+                tulis('SF2 siap. Preset kebaca: ${presets.length}');
+                for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
+                tulis('Sekarang Hubungkan MIDI.');
               } catch (e) { tulis('ERROR SF2: $e'); }
             }
             Future<void> hubungMidi() async {
@@ -107,7 +114,7 @@ jobs:
                 if (status < 0x80) {
                   if (running == null) return;
                   status = running!;
-                } else { i++; if (status < 0xF0) running = status; }
+                } else { i++; if (status < 0xF0) running = status; else continue; }
                 final hi = status & 0xF0, ch = status & 0x0F;
                 final need = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
                 if (i + need > data.length) return;
@@ -123,19 +130,36 @@ jobs:
               if (hi == 0xC0) {
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
-                if (b[0] == 0 && b[1] == 0 && d1 == 124) { aktif[ch] = true; return; }
-                if (b[0] == 62 && b[1] == 0 && d1 == 2) { aktif[ch] = true; }
-                else if (b[0] != null) { aktif[ch] = false; }
+                final msb = b[0], lsb = b[1] ?? 0;
+                if (msb == 0 && lsb == 0 && d1 == 124) { tulis('ch${ch + 1} penanda telephone, aba-aba saja'); return; }
+                if (msb == 62 || msb == 63) {
+                  aktif[ch] = true;
+                  final kandidat = [msb! * 128 + lsb, msb, lsb];
+                  int? ketemu;
+                  for (final k in kandidat) { if (presetAda.contains('$k/$d1')) { ketemu = k; break; } }
+                  if (ketemu != null) {
+                    synth.selectInstrument(sfId: sfId!, channel: ch, bank: ketemu, program: d1);
+                    tulis('ch${ch + 1} sampling $msb/$lsb/$d1 -> preset bank $ketemu prog $d1');
+                  } else {
+                    tulis('ch${ch + 1} sampling $msb/$lsb/$d1 TIDAK ADA di SF2');
+                  }
+                } else if (msb != null) {
+                  aktif[ch] = false;
+                  tulis('ch${ch + 1} voice bawaan $msb/$lsb/$d1, HP diam');
+                }
+                return;
+              }
+              if (hi == 0x80 || (hi == 0x90 && d2 == 0)) {
+                if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
                 return;
               }
               if (aktif[ch] != true) return;
               if (hi == 0x90 && d2 > 0) {
+                (bunyi[ch] ??= {}).add(d1);
                 synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
-              } else if (hi == 0x80 || (hi == 0x90 && d2 == 0)) {
-                if (d1 == 57) return;
-                synth.stopNote(sfId: sfId!, channel: ch, key: d1);
               } else if (hi == 0xB0) {
                 if (d1 == 91 || d1 == 93) return;
+                if (d1 == 7 && d2 == 0) return;
                 synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: d2);
               } else if (hi == 0xE0) {
                 synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
@@ -144,9 +168,9 @@ jobs:
             @override Widget build(BuildContext context) => Scaffold(
               backgroundColor: const Color(0xFF111111),
               body: SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
-                const Text('Modul Sampling APK Tes Drum420', style: TextStyle(color: Colors.white, fontSize: 22)),
+                const Text('Modul Sampling APK', style: TextStyle(color: Colors.white, fontSize: 22)),
                 const SizedBox(height: 16),
-                ElevatedButton(onPressed: pilihSf2, child: const Text('1. Pilih SF2 Drum420')),
+                ElevatedButton(onPressed: pilihSf2, child: const Text('1. Pilih SF2 Master')),
                 const SizedBox(height: 10),
                 ElevatedButton(onPressed: hubungMidi, child: const Text('2. Hubungkan MIDI')),
                 const SizedBox(height: 16),
