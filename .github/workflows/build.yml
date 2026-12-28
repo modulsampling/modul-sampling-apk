@@ -250,15 +250,14 @@ jobs:
               }
             }
             void pilihPreset(int ch, int tipe, int msbSf, int prog) {
-              final kandidat = [msbSf * 128 + (tipe >> 1), tipe, msbSf];
-              for (final k in kandidat) {
-                if (presetAda.contains('$k/$prog')) {
-                  synth.selectInstrument(sfId: sfId!, channel: ch, bank: k, program: prog);
-                  tulis('ch${ch + 1} -> preset bank $k prog $prog');
-                  return;
-                }
+              // alamat SF2 = label asli itu sendiri: bank MSB x 128 + LSB
+              final bankSf = tipe * 128 + msbSf;
+              if (presetAda.contains('$bankSf/$prog')) {
+                synth.selectInstrument(sfId: sfId!, channel: ch, bank: bankSf, program: prog);
+                tulis('ch${ch + 1} -> preset bank $bankSf prog $prog');
+              } else {
+                tulis('ch${ch + 1} preset $tipe/$msbSf/$prog TIDAK ADA di SF2');
               }
-              tulis('ch${ch + 1} preset $tipe/$msbSf/$prog TIDAK ADA di SF2');
             }
             void proses(int hi, int ch, int d1, int d2) {
               if (sfId == null) return;
