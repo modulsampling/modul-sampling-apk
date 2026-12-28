@@ -1,189 +1,158 @@
-name: Build APK
-on:
-  push:
-  workflow_dispatch:
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - name: Buat program
-        run: |
-          flutter create --platforms=android --org com.modul app
-          cd app
-          flutter pub add flutter_midi_pro file_picker
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle.kts
-          sed -i 's|</manifest>|<uses-feature android:name="android.software.midi" android:required="false"/><uses-feature android:name="android.hardware.usb.host" android:required="false"/></manifest>|' android/app/src/main/AndroidManifest.xml
-          cat > android/app/src/main/kotlin/com/modul/app/MainActivity.kt <<'KOTLIN'
-          package com.modul.app
-          import android.content.Context
-          import android.media.midi.*
-          import android.os.Handler
-          import android.os.Looper
-          import io.flutter.embedding.android.FlutterActivity
-          import io.flutter.embedding.engine.FlutterEngine
-          import io.flutter.plugin.common.EventChannel
-          import io.flutter.plugin.common.MethodChannel
-          class MainActivity: FlutterActivity() {
-            private var sink: EventChannel.EventSink? = null
-            private var port: MidiOutputPort? = null
-            override fun configureFlutterEngine(engine: FlutterEngine) {
-              super.configureFlutterEngine(engine)
-              EventChannel(engine.dartExecutor.binaryMessenger, "midi/events").setStreamHandler(object: EventChannel.StreamHandler {
-                override fun onListen(a: Any?, s: EventChannel.EventSink?) { sink = s }
-                override fun onCancel(a: Any?) { sink = null }
-              })
-              MethodChannel(engine.dartExecutor.binaryMessenger, "midi/cmd").setMethodCallHandler { call, result ->
-                if (call.method == "connect") {
-                  val mm = getSystemService(Context.MIDI_SERVICE) as MidiManager
-                  val dev = mm.devices.firstOrNull { it.outputPortCount > 0 }
-                  if (dev == null) { result.success("Tidak ada MIDI. Cek kabel OTG."); return@setMethodCallHandler }
-                  mm.openDevice(dev, { opened ->
-                    if (opened == null) { Handler(Looper.getMainLooper()).post { result.success("MIDI gagal dibuka") }; return@openDevice }
-                    port = opened.openOutputPort(0)
-                    port?.connect(object: MidiReceiver() {
-                      override fun onSend(msg: ByteArray, offset: Int, count: Int, ts: Long) {
-                        val data = msg.copyOfRange(offset, offset + count)
-                        Handler(Looper.getMainLooper()).post { sink?.success(data) }
-                      }
-                    })
-                    Handler(Looper.getMainLooper()).post { result.success("MIDI nyambung: " + dev.properties.getString(MidiDeviceInfo.PROPERTY_NAME)) }
-                  }, Handler(Looper.getMainLooper()))
-                } else result.notImplemented()
-              }
-            }
-          }
-          KOTLIN
-          cat > lib/main.dart <<'DART'
-          import 'dart:async';
-          import 'package:flutter/material.dart';
-          import 'package:flutter/services.dart';
-          import 'package:file_picker/file_picker.dart';
-          import 'package:flutter_midi_pro/flutter_midi_pro.dart';
-          void main() => runApp(const MaterialApp(home: Home()));
-          class Home extends StatefulWidget { const Home({super.key}); @override State<Home> createState() => _Home(); }
-          class _Home extends State<Home> {
-            final synth = MidiPro();
-            int? sfId;
-            String log = 'Siap. Pilih SF2 master, Hubungkan MIDI, play style.';
-            final bank = <int, List<int?>>{};
-            final aktif = <int, bool>{};
-            final bunyi = <int, Set<int>>{};
-            final presetAda = <String>{};
-            int? running;
-            void tulis(String t) => setState(() => log += '\n$t');
-            @override void initState() {
-              super.initState();
-              const EventChannel('midi/events').receiveBroadcastStream().listen((e) {
-                if (e is Uint8List) terima(e);
-              });
-            }
-            Future<void> pilihSf2() async {
-              try {
-                final files = await FilePicker.pickFiles(type: FileType.any);
-                final path = files.isEmpty ? null : files.single.path;
-                if (path == null) return;
-                tulis('Memuat SF2 ...');
-                await synth.init(sampleRate: 48000, bufferSize: 64, polyphony: 64);
-                sfId = await synth.loadSoundfontFile(filePath: path, bank: 62, program: 2);
-                final presets = await synth.getPresets(sfId!);
-                presetAda.clear();
-                for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
-                tulis('SF2 siap. Preset kebaca: ${presets.length}');
-                for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
-                tulis('Sekarang Hubungkan MIDI.');
-              } catch (e) { tulis('ERROR SF2: $e'); }
-            }
-            Future<void> hubungMidi() async {
-              try {
-                final r = await const MethodChannel('midi/cmd').invokeMethod<String>('connect');
-                tulis(r ?? 'MIDI tidak menjawab');
-              } catch (e) { tulis('ERROR MIDI: $e'); }
-            }
-            void terima(Uint8List data) {
-              var i = 0;
-              while (i < data.length) {
-                var status = data[i];
-                if (status < 0x80) {
-                  if (running == null) return;
-                  status = running!;
-                } else { i++; if (status < 0xF0) running = status; else continue; }
-                final hi = status & 0xF0, ch = status & 0x0F;
-                final need = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
-                if (i + need > data.length) return;
-                final d1 = data[i], d2 = need == 2 ? data[i + 1] : 0;
-                i += need;
-                proses(hi, ch, d1, d2);
-              }
-            }
-            void proses(int hi, int ch, int d1, int d2) {
-              if (sfId == null) return;
-              if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
-              if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
-              if (hi == 0xC0) {
-                final b = bank[ch] ?? [null, null];
-                bank[ch] = [null, null];
-                final msb = b[0], lsb = b[1] ?? 0;
-                if (msb == 0 && lsb == 0 && d1 == 124) { tulis('ch${ch + 1} penanda telephone, aba-aba saja'); return; }
-                if (msb == 62 || msb == 63) {
-                  aktif[ch] = true;
-                  final kandidat = [msb! * 128 + lsb, msb, lsb];
-                  int? ketemu;
-                  for (final k in kandidat) { if (presetAda.contains('$k/$d1')) { ketemu = k; break; } }
-                  if (ketemu != null) {
-                    synth.selectInstrument(sfId: sfId!, channel: ch, bank: ketemu, program: d1);
-                    tulis('ch${ch + 1} sampling $msb/$lsb/$d1 -> preset bank $ketemu prog $d1');
-                  } else {
-                    tulis('ch${ch + 1} sampling $msb/$lsb/$d1 TIDAK ADA di SF2');
-                  }
-                } else if (msb != null) {
-                  aktif[ch] = false;
-                  tulis('ch${ch + 1} voice bawaan $msb/$lsb/$d1, HP diam');
-                }
-                return;
-              }
-              if (hi == 0x80 || (hi == 0x90 && d2 == 0)) {
-                if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
-                return;
-              }
-              if (aktif[ch] != true) return;
-              if (hi == 0x90 && d2 > 0) {
-                (bunyi[ch] ??= {}).add(d1);
-                synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
-              } else if (hi == 0xB0) {
-                if (d1 == 91 || d1 == 93) return;
-                if (d1 == 7 && d2 == 0) return;
-                synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: d2);
-              } else if (hi == 0xE0) {
-                synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
-              }
-            }
-            @override Widget build(BuildContext context) => Scaffold(
-              backgroundColor: const Color(0xFF111111),
-              body: SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
-                const Text('Modul Sampling APK', style: TextStyle(color: Colors.white, fontSize: 22)),
-                const SizedBox(height: 16),
-                ElevatedButton(onPressed: pilihSf2, child: const Text('1. Pilih SF2 Master')),
-                const SizedBox(height: 10),
-                ElevatedButton(onPressed: hubungMidi, child: const Text('2. Hubungkan MIDI')),
-                const SizedBox(height: 16),
-                Expanded(child: Container(width: double.infinity, padding: const EdgeInsets.all(12),
-                  color: const Color(0xFF222222),
-                  child: SingleChildScrollView(child: Text(log, style: const TextStyle(color: Colors.white))))),
-              ]))),
-            );
-          }
-          DART
-      - name: Compile APK
-        run: cd app && flutter build apk --debug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: modul-sampling-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Modul Sampling</title>
+<style>
+body{font-family:sans-serif;text-align:center;padding:20px;background:#111;color:#fff}
+button{font-size:19px;padding:14px 24px;margin:6px;background:#1db954;color:#fff;border:0;border-radius:10px}
+#log{margin-top:20px;background:#222;padding:15px;border-radius:10px;min-height:150px;text-align:left;white-space:pre-wrap}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/js-synthesizer@1.13.0/externals/libfluidsynth-2.4.6.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/js-synthesizer@1.13.0/dist/js-synthesizer.min.js"></script>
+</head><body>
+<h1>Modul Sampling</h1>
+<button id="btnSf2">1. Pilih SF2</button>
+<button id="btnMidi">2. Hubungkan MIDI</button>
+<button id="btnConvert">3. Convert Style</button>
+<input type="file" id="fileSf2" accept=".sf2" style="display:none">
+<input type="file" id="fileStyle" style="display:none">
+<p id="status">Pilih SF2 dulu ya</p>
+<div id="log"></div>
+<script>
+// Daftar 54, angka layar keyboard: MSB, LSB, PC
+const DAFTAR=[[62,0,3],[62,0,5],[62,0,8],[62,0,11],[62,1,10],[62,1,11],
+[62,12,1],[62,12,2],[62,12,3],[62,12,4],[62,12,5],[62,12,6],[62,12,7],
+[62,12,8],[62,12,9],[62,12,10],[62,12,11],[62,12,12],[62,12,17],[62,12,19],
+[62,8,31],[63,0,1],[63,0,4],[63,0,5],[63,0,7],[63,0,8],[63,0,12],[63,0,13],
+[63,0,14],[63,0,15],[63,0,16],[63,0,17],[63,0,21],[63,0,22],[63,0,24],
+[63,0,28],[63,8,5],[63,8,7],[63,8,8],[63,8,9],[63,8,10],[63,8,11],[63,8,12],
+[63,8,13],[63,8,14],[63,8,16],[63,8,17],[63,8,18],[63,8,19],[63,8,20],
+[63,8,21],[63,8,22],[63,8,23],[63,8,29]];
+const KODE={};
+DAFTAR.forEach((v,i)=>KODE[v[0]+'/'+v[1]+'/'+(v[2]-1)]=i);
+
+const logEl=document.getElementById('log');
+const statusEl=document.getElementById('status');
+function tulis(t){logEl.textContent=(t+'\n'+logEl.textContent).slice(0,800);}
+
+let audio=null,synth=null,sfId=null,sf2Siap=false;
+const bank={},aktif={};
+
+async function siapkanAudio(){
+ if(synth)return;
+ await JSSynth.waitForReady();
+ audio=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+ await audio.resume();
+ synth=new JSSynth.Synthesizer();
+ synth.init(audio.sampleRate);
+ if(synth.setGain)synth.setGain(1.2);
+ if(synth.setPolyphony)synth.setPolyphony(64);
+ synth.createAudioNode(audio,512).connect(audio.destination);
+}
+
+document.getElementById('btnSf2').onclick=()=>document.getElementById('fileSf2').click();
+document.getElementById('fileSf2').onchange=async e=>{
+ const f=e.target.files[0]; if(!f)return;
+ try{
+  statusEl.textContent='Memuat SF2, tunggu ya...';
+  await siapkanAudio();
+  sfId=await synth.loadSFont(await f.arrayBuffer());
+  sf2Siap=true;
+  statusEl.textContent='SF2 siap. Sekarang Hubungkan MIDI';
+  tulis('SF2 siap: '+f.name);
+ }catch(err){statusEl.textContent='SF2 gagal: '+err.message;}
+};
+
+document.getElementById('btnMidi').onclick=async()=>{
+ try{
+  await siapkanAudio(); if(audio)await audio.resume();
+  const midi=await navigator.requestMIDIAccess();
+  statusEl.textContent='MIDI nyambung, siap play';
+  for(const input of midi.inputs.values()){
+   tulis('Alat: '+input.name);
+   input.onmidimessage=terima;
+  }
+ }catch(err){statusEl.textContent='MIDI gagal: '+err.message;}
+};
+
+function terima(e){
+ if(!sf2Siap)return;
+ const st=e.data[0],d1=e.data[1],d2=e.data[2];
+ const jenis=st&0xF0,ch=st&0x0F;
+ if(jenis===0xB0&&d1===0){(bank[ch]=bank[ch]||[0,0])[0]=d2;return;}
+ if(jenis===0xB0&&d1===32){(bank[ch]=bank[ch]||[0,0])[1]=d2;return;}
+ if(jenis===0xC0){
+  const b=bank[ch]||[0,0];
+  // Penanda telepon: MSB 64, LSB 0, PC = nomor urut daftar - 1
+  if(b[0]===64&&b[1]===0&&d1<54){
+   const asli=DAFTAR[d1];
+   aktif[ch]=true;
+   const bankSf2=asli[1]*128+(asli[0]>>1);
+   synth.midiProgramSelect(ch,sfId,bankSf2,asli[2]-1);
+   tulis('Ch'+(ch+1)+' penanda '+(d1+1)+' -> sampling '+asli.join('-'));
+  }else{
+   aktif[ch]=false;
+   tulis('Ch'+(ch+1)+' bawaan '+b[0]+'-'+b[1]+'-'+(d1+1));
+  }
+  return;
+ }
+ if(!aktif[ch])return;
+ if(jenis===0x90&&d2>0)synth.midiNoteOn(ch,d1,d2);
+ else if(jenis===0x80||(jenis===0x90&&d2===0))synth.midiNoteOff(ch,d1);
+ else if(jenis===0xB0)synth.midiControlChange(ch,d1,d2);
+ else if(jenis===0xE0)synth.midiPitchBend(ch,(d2<<7)|d1);
+}
+
+// Convert style: label sampling diganti penanda telepon,
+// track bawaan tidak disentuh sama sekali
+document.getElementById('btnConvert').onclick=()=>document.getElementById('fileStyle').click();
+document.getElementById('fileStyle').onchange=async e=>{
+ const file=e.target.files[0]; if(!file)return;
+ const d=new Uint8Array(await file.arrayBuffer());
+ let p=22; const end=22+((d[18]<<24)|(d[19]<<16)|(d[20]<<8)|d[21]);
+ let tick=0,run=0; const bk={},pos={},labels=[];
+ const vlq=()=>{let v=0;while(true){const b=d[p++];v=(v<<7)|(b&127);if(!(b&128))return v;}};
+ while(p<end){
+  tick+=vlq(); let b=d[p];
+  if(b&128){run=b;p++;}else b=run;
+  const typ=b&240,ch=b&15;
+  if(b===255){p++;const l=vlq();p+=l;run=0;}
+  else if(b===240||b===247){const l=vlq();p+=l;run=0;}
+  else if(typ===192||typ===208){
+   if(typ===192)labels.push({tick,ch,bank:bk[ch],pc:d[p],pos:pos[ch],pcPos:p});
+   p++;
+  }else{
+   const v1=d[p],v2=d[p+1];
+   if(typ===176&&(v1===0||v1===32)){
+    bk[ch]=bk[ch]||[0,0]; pos[ch]=pos[ch]||[0,0];
+    if(v1===0){bk[ch][0]=v2;pos[ch][0]=p+1;}
+    else{bk[ch][1]=v2;pos[ch][1]=p+1;}
+    bk[ch]=[...bk[ch]]; pos[ch]=[...pos[ch]];
+   }
+   p+=2;
+  }
+ }
+ let ganti=0;
+ labels.forEach(L=>{
+  if(!L.bank)return;
+  const k=L.bank[0]+'/'+L.bank[1]+'/'+L.pc;
+  if(k in KODE){d[L.pos[0]]=64;d[L.pos[1]]=0;d[L.pcPos]=KODE[k];ganti++;}
+ });
+ // Setingan awal: channel yang section pertamanya sampling
+ // diganti penanda yang sama, ikon telepon sebelum play
+ const pertama={};
+ labels.forEach(L=>{if(L.tick>0&&!(L.ch in pertama))pertama[L.ch]=L;});
+ labels.forEach(L=>{
+  if(L.tick===0&&pertama[L.ch]){
+   const S=pertama[L.ch];
+   const k=S.bank[0]+'/'+S.bank[1]+'/'+S.pc;
+   if(k in KODE){d[L.pos[0]]=64;d[L.pos[1]]=0;d[L.pcPos]=KODE[k];}
+  }
+ });
+ const nama=file.name.replace(/\.[^.]*$/,'')+'_PENANDA.STY';
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([d])); a.download=nama; a.click();
+ tulis('Convert beres. Label diganti penanda: '+ganti+'. File: '+nama);
+ statusEl.textContent='Convert beres: '+nama;
+};
+</script></body></html>
