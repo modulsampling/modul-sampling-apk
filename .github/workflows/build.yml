@@ -85,8 +85,8 @@ jobs:
             }
             Future<void> pilihSf2() async {
               try {
-                final r = await FilePicker.platform.pickFiles(type: FileType.any);
-                final path = r?.files.single.path;
+                final files = await FilePicker.pickFiles(type: FileType.any);
+                final path = files.isEmpty ? null : files.single.path;
                 if (path == null) return;
                 tulis('Memuat SF2 ...');
                 await synth.init(sampleRate: 48000, bufferSize: 64, polyphony: 64);
