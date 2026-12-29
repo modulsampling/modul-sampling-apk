@@ -98,6 +98,8 @@ jobs:
             final bunyi = <int, Set<int>>{};
             final presetAda = <String>{};
             final presetTerpilih = <int, String>{};
+            final antrean = <List<int>>[];
+            bool memproses = false;
             int? running;
             bool diamLog = false;
             void tulis(String t) { if (!diamLog) setState(() => log += '\n$t'); }
@@ -120,22 +122,18 @@ jobs:
                 for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
                 tulis('SF2 siap. Preset kebaca: ${presets.length}');
                 for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
-                tulis('Menyiapkan voice sampling...');
-                synth.controlChange(sfId: sfId!, channel: 15, controller: 7, value: 0);
-                for (final d in daftar) {
-                  final bankSf = d[3] * 128 + d[4];
-                  if (!presetAda.contains('$bankSf/${d[5]}')) continue;
-                  synth.selectInstrument(sfId: sfId!, channel: 15, bank: bankSf, program: d[5]);
-                  for (final key in [36, 48, 60, 72]) {
-                    synth.playNote(sfId: sfId!, channel: 15, key: key, velocity: 100);
+                // Bass dipasang duluan sebelum start, di semua channel,
+                // sama kayak drum yang dipasang duluan pas SF2 dimuat.
+                // BASS NEW label 63/0/16, bank SF2 63x128+0 = 8064, prog 16.
+                if (presetAda.contains('8064/16')) {
+                  for (var ch = 0; ch < 16; ch++) {
+                    await synth.selectInstrument(sfId: sfId!, channel: ch, bank: 8064, program: 16);
+                    presetTerpilih[ch] = '8064/16';
                   }
-                  await Future.delayed(const Duration(milliseconds: 30));
-                  for (final key in [36, 48, 60, 72]) {
-                    synth.stopNote(sfId: sfId!, channel: 15, key: key);
-                  }
+                  tulis('Bass siap. Sekarang Hubungkan MIDI.');
+                } else {
+                  tulis('BASS NEW 8064/16 TIDAK ADA di SF2. Sekarang Hubungkan MIDI.');
                 }
-                synth.controlChange(sfId: sfId!, channel: 15, controller: 7, value: 127);
-                tulis('Voice siap. Sekarang Hubungkan MIDI.');
               } catch (e) { tulis('ERROR SF2: $e'); }
             }
             Future<void> hubungMidi() async {
@@ -262,22 +260,34 @@ jobs:
                 if (i + need > data.length) return;
                 final d1 = data[i], d2 = need == 2 ? data[i + 1] : 0;
                 i += need;
-                proses(hi, ch, d1, d2);
+                antrean.add([hi, ch, d1, d2]);
               }
+              jalankanAntrean();
             }
-            void pilihPreset(int ch, int msbSf, int lsbSf, int prog) {
+            // Data diproses berurutan satu jalur. Label ditunggu sampai
+            // voice-nya beres dipasang, baru not sesudahnya dibunyikan.
+            Future<void> jalankanAntrean() async {
+              if (memproses) return;
+              memproses = true;
+              while (antrean.isNotEmpty) {
+                final e = antrean.removeAt(0);
+                await proses(e[0], e[1], e[2], e[3]);
+              }
+              memproses = false;
+            }
+            Future<void> pilihPreset(int ch, int msbSf, int lsbSf, int prog) async {
               // alamat SF2 = label asli itu sendiri: bank MSB x 128 + LSB
               final bankSf = msbSf * 128 + lsbSf;
               if (presetAda.contains('$bankSf/$prog')) {
                 if (presetTerpilih[ch] == '$bankSf/$prog') return;
+                await synth.selectInstrument(sfId: sfId!, channel: ch, bank: bankSf, program: prog);
                 presetTerpilih[ch] = '$bankSf/$prog';
-                synth.selectInstrument(sfId: sfId!, channel: ch, bank: bankSf, program: prog);
                 tulis('ch${ch + 1} -> preset bank $bankSf prog $prog');
               } else {
                 tulis('ch${ch + 1} preset $msbSf/$lsbSf/$prog TIDAK ADA di SF2');
               }
             }
-            void proses(int hi, int ch, int d1, int d2) {
+            Future<void> proses(int hi, int ch, int d1, int d2) async {
               if (sfId == null) return;
               if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
               if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
@@ -297,7 +307,7 @@ jobs:
                   aktif[ch] = true;
                   final d = daftar[urut];
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
-                  pilihPreset(ch, d[3], d[4], d[5]);
+                  await pilihPreset(ch, d[3], d[4], d[5]);
                 } else if (msb != null) {
                   aktif[ch] = false;
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
