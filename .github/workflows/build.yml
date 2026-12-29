@@ -140,7 +140,8 @@ jobs:
               try {
                 final r = await const MethodChannel('midi/cmd').invokeMethod<String>('connect');
                 tulis(r ?? 'MIDI tidak menjawab');
-                diamLog = true;
+                // Log tetap nyala untuk semua, buat melihat label dan
+                // not yang masuk pas start, sekalian tes telat apa tidak.
               } catch (e) { tulis('ERROR MIDI: $e'); }
             }
             // Convert Style: sisipkan penanda satu 64/0/0 di depan label asli
@@ -321,11 +322,17 @@ jobs:
                 if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
                 return;
               }
-              if (aktif[ch] != true) return;
+              if (aktif[ch] != true) {
+                if (hi == 0x90 && d2 > 0) tulis('ch${ch + 1} not $d1 vel $d2 DIBUANG, channel belum aktif');
+                if (hi == 0xB0) tulis('ch${ch + 1} CC$d1 = $d2 DIBUANG, channel belum aktif');
+                return;
+              }
               if (hi == 0x90 && d2 > 0) {
+                tulis('ch${ch + 1} not $d1 vel $d2 bunyi');
                 (bunyi[ch] ??= {}).add(d1);
                 synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
               } else if (hi == 0xB0) {
+                tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
                 if (d1 == 7 && d2 == 0) return;
                 synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: d2);
@@ -346,7 +353,7 @@ jobs:
                 const SizedBox(height: 16),
                 Expanded(child: Container(width: double.infinity, padding: const EdgeInsets.all(12),
                   color: const Color(0xFF222222),
-                  child: SingleChildScrollView(child: Text(log, style: const TextStyle(color: Colors.white))))),
+                  child: SingleChildScrollView(reverse: true, child: Text(log, style: const TextStyle(color: Colors.white))))),
               ]))),
             );
           }
