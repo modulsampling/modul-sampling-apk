@@ -97,8 +97,10 @@ jobs:
             final aktif = <int, bool>{};
             final bunyi = <int, Set<int>>{};
             final presetAda = <String>{};
+            final presetTerpilih = <int, String>{};
             int? running;
-            void tulis(String t) => setState(() => log += '\n$t');
+            bool diamLog = false;
+            void tulis(String t) { if (!diamLog) setState(() => log += '\n$t'); }
             @override void initState() {
               super.initState();
               const EventChannel('midi/events').receiveBroadcastStream().listen((e) {
@@ -125,6 +127,7 @@ jobs:
               try {
                 final r = await const MethodChannel('midi/cmd').invokeMethod<String>('connect');
                 tulis(r ?? 'MIDI tidak menjawab');
+                diamLog = true;
               } catch (e) { tulis('ERROR MIDI: $e'); }
             }
             // Convert Style: sisipkan penanda satu 64/0/0 di depan label asli
@@ -251,6 +254,8 @@ jobs:
               // alamat SF2 = label asli itu sendiri: bank MSB x 128 + LSB
               final bankSf = msbSf * 128 + lsbSf;
               if (presetAda.contains('$bankSf/$prog')) {
+                if (presetTerpilih[ch] == '$bankSf/$prog') return;
+                presetTerpilih[ch] = '$bankSf/$prog';
                 synth.selectInstrument(sfId: sfId!, channel: ch, bank: bankSf, program: prog);
                 tulis('ch${ch + 1} -> preset bank $bankSf prog $prog');
               } else {
@@ -322,8 +327,8 @@ jobs:
           }
           DART
       - name: Compile APK
-        run: cd app && flutter build apk --debug
+        run: cd app && flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: modul-sampling-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
