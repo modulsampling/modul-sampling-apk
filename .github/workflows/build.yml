@@ -120,7 +120,22 @@ jobs:
                 for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
                 tulis('SF2 siap. Preset kebaca: ${presets.length}');
                 for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
-                tulis('Sekarang Hubungkan MIDI.');
+                tulis('Menyiapkan voice sampling...');
+                synth.controlChange(sfId: sfId!, channel: 15, controller: 7, value: 0);
+                for (final d in daftar) {
+                  final bankSf = d[3] * 128 + d[4];
+                  if (!presetAda.contains('$bankSf/${d[5]}')) continue;
+                  synth.selectInstrument(sfId: sfId!, channel: 15, bank: bankSf, program: d[5]);
+                  for (final key in [36, 48, 60, 72]) {
+                    synth.playNote(sfId: sfId!, channel: 15, key: key, velocity: 100);
+                  }
+                  await Future.delayed(const Duration(milliseconds: 30));
+                  for (final key in [36, 48, 60, 72]) {
+                    synth.stopNote(sfId: sfId!, channel: 15, key: key);
+                  }
+                }
+                synth.controlChange(sfId: sfId!, channel: 15, controller: 7, value: 127);
+                tulis('Voice siap. Sekarang Hubungkan MIDI.');
               } catch (e) { tulis('ERROR SF2: $e'); }
             }
             Future<void> hubungMidi() async {
