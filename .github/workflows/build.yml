@@ -102,7 +102,9 @@ jobs:
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
-            bool diamLog = false;
+            // Log mati. Kasus bass sudah clear, log cuma dihidupkan
+            // lagi kalau ada kasus baru yang perlu dicek.
+            bool diamLog = true;
             void tulis(String t) { if (!diamLog) setState(() => log += '\n$t'); }
             @override void initState() {
               super.initState();
