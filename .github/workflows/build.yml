@@ -101,6 +101,7 @@ jobs:
             final antrean = <List<int>>[];
             bool memproses = false;
             int? running;
+            bool dalamSysex = false;
             bool diamLog = false;
             void tulis(String t) { if (!diamLog) setState(() => log += '\n$t'); }
             @override void initState() {
@@ -122,15 +123,14 @@ jobs:
                 for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
                 tulis('SF2 siap. Preset kebaca: ${presets.length}');
                 for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
-                // Bass dipasang duluan sebelum start, di semua channel,
-                // sama kayak drum yang dipasang duluan pas SF2 dimuat.
+                // Bass dipasang duluan sebelum start, semua channel.
                 // BASS NEW label 63/0/16, bank SF2 63x128+0 = 8064, prog 16.
                 if (presetAda.contains('8064/16')) {
                   for (var ch = 0; ch < 16; ch++) {
                     await synth.selectInstrument(sfId: sfId!, channel: ch, bank: 8064, program: 16);
                     presetTerpilih[ch] = '8064/16';
                   }
-                  tulis('Bass siap. Sekarang Hubungkan MIDI.');
+                  tulis('Bass siap di semua channel. Sekarang Hubungkan MIDI.');
                 } else {
                   tulis('BASS NEW 8064/16 TIDAK ADA di SF2. Sekarang Hubungkan MIDI.');
                 }
@@ -140,8 +140,6 @@ jobs:
               try {
                 final r = await const MethodChannel('midi/cmd').invokeMethod<String>('connect');
                 tulis(r ?? 'MIDI tidak menjawab');
-                // Log tetap nyala untuk semua, buat melihat label dan
-                // not yang masuk pas start, sekalian tes telat apa tidak.
               } catch (e) { tulis('ERROR MIDI: $e'); }
             }
             // Convert Style: sisipkan penanda satu 64/0/0 di depan label asli
@@ -251,15 +249,28 @@ jobs:
             void terima(Uint8List data) {
               var i = 0;
               while (i < data.length) {
-                var status = data[i];
+                final b = data[i];
+                // Data pengaturan keyboard (SysEx) dilewati utuh sampai
+                // tanda akhirnya, tidak dibaca jadi perintah.
+                if (dalamSysex) {
+                  i++;
+                  if (b == 0xF7) dalamSysex = false;
+                  continue;
+                }
+                if (b == 0xF0) { dalamSysex = true; running = null; i++; continue; }
+                // Tanda clock dan start/stop dilewati.
+                if (b >= 0xF8) { i++; continue; }
+                if (b >= 0xF1) { running = null; i++; continue; }
+                var status = b;
                 if (status < 0x80) {
-                  if (running == null) return;
+                  if (running == null) { i++; continue; }
                   status = running!;
-                } else { i++; if (status < 0xF0) running = status; else continue; }
+                } else { i++; running = status; }
                 final hi = status & 0xF0, ch = status & 0x0F;
                 final need = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
                 if (i + need > data.length) return;
                 final d1 = data[i], d2 = need == 2 ? data[i + 1] : 0;
+                if (d1 >= 0x80 || d2 >= 0x80) continue;
                 i += need;
                 antrean.add([hi, ch, d1, d2]);
               }
