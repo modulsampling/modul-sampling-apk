@@ -130,6 +130,9 @@ jobs:
                     await synth.selectInstrument(sfId: sfId!, channel: ch, bank: 8064, program: 16);
                     presetTerpilih[ch] = '8064/16';
                   }
+                  // Channel 11 aktif dari awal, tidak nunggu label.
+                  // Di script channel 11 nomornya 10.
+                  aktif[10] = true;
                   tulis('Bass siap di semua channel. Sekarang Hubungkan MIDI.');
                 } else {
                   tulis('BASS NEW 8064/16 TIDAK ADA di SF2. Sekarang Hubungkan MIDI.');
