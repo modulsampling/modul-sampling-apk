@@ -92,15 +92,11 @@ jobs:
           class _Home extends State<Home> {
             final synth = MidiPro();
             int? sfId;
-            int? sfBassId;
-            bool synthSiap = false;
-            String log = 'Siap. Pilih SF2 perkusi, Pilih SF2 bass, Hubungkan MIDI, play style.';
+            String log = 'Siap. Pilih SF2 master, Hubungkan MIDI, play style.';
             final bank = <int, List<int?>>{};
             final aktif = <int, bool>{};
             final bunyi = <int, Set<int>>{};
-            final rute = <int, int>{};
             final presetAda = <String>{};
-            final presetBassAda = <String>{};
             int? running;
             void tulis(String t) => setState(() => log += '\n$t');
             @override void initState() {
@@ -109,43 +105,21 @@ jobs:
                 if (e is Uint8List) terima(e);
               });
             }
-            Future<void> siapkanSynth() async {
-              if (synthSiap) return;
-              await synth.init(sampleRate: 48000, bufferSize: 128, polyphony: 64);
-              synthSiap = true;
-            }
             Future<void> pilihSf2() async {
               try {
                 final files = await FilePicker.pickFiles(type: FileType.any);
                 final path = files.isEmpty ? null : files.single.path;
                 if (path == null) return;
-                tulis('Memuat SF2 perkusi ...');
-                await siapkanSynth();
+                tulis('Memuat SF2 ...');
+                await synth.init(sampleRate: 48000, bufferSize: 64, polyphony: 64);
                 sfId = await synth.loadSoundfontFile(filePath: path, bank: 62, program: 2);
                 final presets = await synth.getPresets(sfId!);
                 presetAda.clear();
                 for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
-                tulis('SF2 perkusi siap. Preset kebaca: ${presets.length}');
+                tulis('SF2 siap. Preset kebaca: ${presets.length}');
                 for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
-                tulis('Sekarang Pilih SF2 bass.');
-              } catch (e) { tulis('ERROR SF2 perkusi: $e'); }
-            }
-            Future<void> pilihSf2Bass() async {
-              try {
-                final files = await FilePicker.pickFiles(type: FileType.any);
-                final path = files.isEmpty ? null : files.single.path;
-                if (path == null) return;
-                tulis('Memuat SF2 bass ...');
-                await siapkanSynth();
-                // BASS NEW 63-000-016 bahasa script, bank SF2 = 63 x 128 + 0
-                sfBassId = await synth.loadSoundfontFile(filePath: path, bank:0, program:0);
-                final presets = await synth.getPresets(sfBassId!);
-                presetBassAda.clear();
-                for (final p in presets) { presetBassAda.add('${p.bank}/${p.program}'); }
-                tulis('SF2 bass siap. Preset kebaca: ${presets.length}');
-                for (final p in presets.take(60)) { tulis('preset bass bank ${p.bank} prog ${p.program} ${p.name}'); }
                 tulis('Sekarang Hubungkan MIDI.');
-              } catch (e) { tulis('ERROR SF2 bass: $e'); }
+              } catch (e) { tulis('ERROR SF2: $e'); }
             }
             Future<void> hubungMidi() async {
               try {
@@ -276,20 +250,15 @@ jobs:
             void pilihPreset(int ch, int msbSf, int lsbSf, int prog) {
               // alamat SF2 = label asli itu sendiri: bank MSB x 128 + LSB
               final bankSf = msbSf * 128 + lsbSf;
-              // BASS NEW 63/0/16 di ch10 ke SF2 bass, sisanya ke SF2 perkusi
-              final keBass = ch == 10 && msbSf == 63 && lsbSf == 0 && prog == 16 && sfBassId != null;
-              final target = keBass ? sfBassId! : sfId!;
-              final ada = keBass ? presetBassAda : presetAda;
-              rute[ch] = target;
-              if (ada.contains('$bankSf/$prog')) {
-                synth.selectInstrument(sfId: target, channel: ch, bank: bankSf, program: prog);
-                tulis('ch$ch -> ${keBass ? "SF2 bass" : "SF2 perkusi"} preset bank $bankSf prog $prog');
+              if (presetAda.contains('$bankSf/$prog')) {
+                synth.selectInstrument(sfId: sfId!, channel: ch, bank: bankSf, program: prog);
+                tulis('ch${ch + 1} -> preset bank $bankSf prog $prog');
               } else {
-                tulis('ch$ch preset $msbSf/$lsbSf/$prog TIDAK ADA di ${keBass ? "SF2 bass" : "SF2 perkusi"}');
+                tulis('ch${ch + 1} preset $msbSf/$lsbSf/$prog TIDAK ADA di SF2');
               }
             }
             void proses(int hi, int ch, int d1, int d2) {
-              if (sfId == null && sfBassId == null) return;
+              if (sfId == null) return;
               if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
               if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
               if (hi == 0xC0) {
@@ -299,7 +268,7 @@ jobs:
                 // Penanda satu 64/0/0: aba-aba start awal.
                 // Bukan syarat bunyi, bunyi tetap ikut label asli sesudahnya.
                 if (msb == 64 && lsb == 0 && d1 == 0) {
-                  tulis('ch$ch penanda 64/0/0, aba-aba start');
+                  tulis('ch${ch + 1} penanda 64/0/0, aba-aba start');
                   return;
                 }
                 // Label asli dibaca lengkap, cocok daftar 54 berarti sampling.
@@ -307,11 +276,11 @@ jobs:
                 if (urut >= 0) {
                   aktif[ch] = true;
                   final d = daftar[urut];
-                  tulis('ch$ch label $msb/$lsb/$d1 ada di daftar, sampling');
+                  tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
                   pilihPreset(ch, d[3], d[4], d[5]);
                 } else if (msb != null) {
                   aktif[ch] = false;
-                  tulis('ch$ch label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
+                  tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
                 }
                 return;
               }
@@ -319,19 +288,19 @@ jobs:
                 // ch8 dan ch9: sekali pukul bunyi utuh sesuai
                 // aslinya, lepas not diabaikan, tidak motong suara.
                 if (ch == 8 || ch == 9) { bunyi[ch]?.remove(d1); return; }
-                if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: rute[ch] ?? sfId!, channel: ch, key: d1);
+                if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
                 return;
               }
               if (aktif[ch] != true) return;
               if (hi == 0x90 && d2 > 0) {
                 (bunyi[ch] ??= {}).add(d1);
-                synth.playNote(sfId: rute[ch] ?? sfId!, channel: ch, key: d1, velocity: d2);
+                synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
               } else if (hi == 0xB0) {
                 if (d1 == 91 || d1 == 93) return;
                 if (d1 == 7 && d2 == 0) return;
-                synth.controlChange(sfId: rute[ch] ?? sfId!, channel: ch, controller: d1, value: d2);
+                synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: d2);
               } else if (hi == 0xE0) {
-                synth.pitchBend(sfId: rute[ch] ?? sfId!, channel: ch, value: (d2 << 7) | d1);
+                synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
               }
             }
             @override Widget build(BuildContext context) => Scaffold(
@@ -339,13 +308,11 @@ jobs:
               body: SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
                 const Text('Modul Sampling APK', style: TextStyle(color: Colors.white, fontSize: 22)),
                 const SizedBox(height: 16),
-                ElevatedButton(onPressed: pilihSf2, child: const Text('1. Pilih SF2 Perkusi')),
+                ElevatedButton(onPressed: pilihSf2, child: const Text('1. Pilih SF2 Master')),
                 const SizedBox(height: 10),
-                ElevatedButton(onPressed: pilihSf2Bass, child: const Text('2. Pilih SF2 Bass')),
+                ElevatedButton(onPressed: hubungMidi, child: const Text('2. Hubungkan MIDI')),
                 const SizedBox(height: 10),
-                ElevatedButton(onPressed: hubungMidi, child: const Text('3. Hubungkan MIDI')),
-                const SizedBox(height: 10),
-                ElevatedButton(onPressed: convertStyle, child: const Text('4. Convert Style')),
+                ElevatedButton(onPressed: convertStyle, child: const Text('3. Convert Style')),
                 const SizedBox(height: 16),
                 Expanded(child: Container(width: double.infinity, padding: const EdgeInsets.all(12),
                   color: const Color(0xFF222222),
