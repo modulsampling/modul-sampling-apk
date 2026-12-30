@@ -115,9 +115,18 @@ jobs:
               logRhy2.add(t);
               if (logRhy2.length > 400) logRhy2.removeAt(0);
             }
+            // Log khusus pan. Catat CC10 semua channel yang benar-benar
+            // diterima HP, plus nada RHY1, RHY2, BASS. Jalur bunyi
+            // tidak disentuh, cuma mencatat.
+            final logPan = <String>[];
+            void catatPan(String t) {
+              logPan.add(t);
+              if (logPan.length > 400) logPan.removeAt(0);
+            }
             void tandaNyangkut() {
               catatRhy2('=== TANDA NYANGKUT t=${jam.elapsedMilliseconds} ===');
-              setState(() => log = 'LOG KHUSUS RHY2\n${logRhy2.join('\n')}');
+              catatPan('=== TANDA t=${jam.elapsedMilliseconds} ===');
+              setState(() => log = 'LOG KHUSUS RHY2\n${logRhy2.join('\n')}\n\nLOG PAN\n${logPan.join('\n')}');
             }
             @override void initState() {
               super.initState();
@@ -319,6 +328,13 @@ jobs:
             }
             Future<void> proses(int hi, int ch, int d1, int d2, int tMasuk) async {
               if (sfId == null) return;
+              // Catatan pan saja, tidak mengubah bunyi.
+              if (hi == 0xB0 && d1 == 10) {
+                catatPan('t=${jam.elapsedMilliseconds} ch${ch + 1} CC10=$d2');
+              }
+              if (hi == 0x90 && d2 > 0 && (ch == 8 || ch == 9 || ch == 10)) {
+                catatPan('t=${jam.elapsedMilliseconds} ch${ch + 1} not=$d1 vel=$d2');
+              }
               if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
               if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
               if (hi == 0xC0) {
