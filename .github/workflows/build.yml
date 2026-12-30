@@ -102,6 +102,9 @@ jobs:
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
+            // Penanda pudaran bass. Naik tiap ada not bass baru,
+            // pudaran lama batal sendiri kalau penandanya sudah beda.
+            int genBass = 0;
             // Log mati. Kasus bass sudah clear, log cuma dihidupkan
             // lagi kalau ada kasus baru yang perlu dicek.
             bool diamLog = true;
@@ -302,6 +305,23 @@ jobs:
                 tulis('ch${ch + 1} preset $msbSf/$lsbSf/$prog TIDAK ADA di SF2');
               }
             }
+            // Lepas not bass: ditahan sebentar, lalu dipudarkan halus
+            // lewat CC11, baru dimatikan. Ekor dengung tidak panjang,
+            // tapi juga tidak kepotong kasar.
+            Future<void> pudarkanBass(int key) async {
+              final id = sfId;
+              if (id == null) return;
+              final gen = genBass;
+              await Future.delayed(const Duration(milliseconds: 250));
+              for (final v in [100, 80, 60, 40, 20, 0]) {
+                if (gen != genBass) return;
+                synth.controlChange(sfId: id, channel: 10, controller: 11, value: v);
+                await Future.delayed(const Duration(milliseconds: 35));
+              }
+              if (gen != genBass) return;
+              synth.stopNote(sfId: id, channel: 10, key: key);
+              synth.controlChange(sfId: id, channel: 10, controller: 11, value: 127);
+            }
             Future<void> proses(int hi, int ch, int d1, int d2) async {
               if (sfId == null) return;
               if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
@@ -330,9 +350,12 @@ jobs:
                 return;
               }
               if (hi == 0x80 || (hi == 0x90 && d2 == 0)) {
-                // ch8, ch9, dan bass ch11: sekali pukul bunyi utuh sesuai
+                // Bass ch11: lepas not tidak diabaikan penuh, tapi
+                // ditahan lalu dipudarkan, lihat pudarkanBass.
+                if (ch == 10) { bunyi[ch]?.remove(d1); pudarkanBass(d1); return; }
+                // ch8 dan ch9: sekali pukul bunyi utuh sesuai
                 // aslinya, lepas not diabaikan, tidak motong suara.
-                if (ch == 8 || ch == 9 || ch == 10) { bunyi[ch]?.remove(d1); return; }
+                if (ch == 8 || ch == 9) { bunyi[ch]?.remove(d1); return; }
                 if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
                 return;
               }
@@ -344,6 +367,12 @@ jobs:
               if (hi == 0x90 && d2 > 0) {
                 tulis('ch${ch + 1} not $d1 vel $d2 bunyi');
                 (bunyi[ch] ??= {}).add(d1);
+                // Not bass baru: batalkan pudaran yang lagi jalan,
+                // kembalikan CC11 penuh sebelum bunyi.
+                if (ch == 10) {
+                  genBass++;
+                  synth.controlChange(sfId: sfId!, channel: 10, controller: 11, value: 127);
+                }
                 synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
               } else if (hi == 0xB0) {
                 tulis('ch${ch + 1} CC$d1 = $d2');
