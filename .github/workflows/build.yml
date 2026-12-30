@@ -330,9 +330,9 @@ jobs:
                 return;
               }
               if (hi == 0x80 || (hi == 0x90 && d2 == 0)) {
-                // ch8 dan ch9: sekali pukul bunyi utuh sesuai
+                // ch8, ch9, dan bass ch11: sekali pukul bunyi utuh sesuai
                 // aslinya, lepas not diabaikan, tidak motong suara.
-                if (ch == 8 || ch == 9) { bunyi[ch]?.remove(d1); return; }
+                if (ch == 8 || ch == 9 || ch == 10) { bunyi[ch]?.remove(d1); return; }
                 if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
                 return;
               }
