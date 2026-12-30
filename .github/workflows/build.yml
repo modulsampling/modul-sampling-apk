@@ -170,6 +170,10 @@ jobs:
             // lagi kalau ada kasus baru yang perlu dicek.
             bool diamLog = true;
             void tulis(String t) { if (!diamLog) setState(() => log += '\n$t'); }
+            // Log label. Tiap label yang masuk dicatat apa adanya,
+            // channel dan MSB/LSB/PC lengkap. Cuma mencatat,
+            // jalur bunyi tidak disentuh.
+            void catatLabel(String t) { setState(() => log += '\n$t'); }
             // Log khusus RHY2 saja. Di script RHY2 nomornya 9.
             // Dicatat waktu not masuk antrean dan waktu dibunyikan,
             // biar ketahuan nyangkutnya di mana. Jalur bunyi tidak disentuh.
@@ -305,6 +309,9 @@ jobs:
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
                 final msb = b[0], lsb = b[1] ?? 0;
+                // Label dicatat apa adanya sebelum diapa-apakan.
+                // msb kosong tampil null, itu juga petunjuk.
+                catatLabel('ch${ch + 1} label $msb/$lsb/$d1');
                 // Penanda satu 64/0/0: aba-aba start awal.
                 // Bukan syarat bunyi, bunyi tetap ikut label asli sesudahnya.
                 if (msb == 64 && lsb == 0 && d1 == 0) {
