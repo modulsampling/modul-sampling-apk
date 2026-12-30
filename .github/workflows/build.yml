@@ -106,6 +106,19 @@ jobs:
             // lagi kalau ada kasus baru yang perlu dicek.
             bool diamLog = true;
             void tulis(String t) { if (!diamLog) setState(() => log += '\n$t'); }
+            // Log khusus RHY2 saja. Di script RHY2 nomornya 9.
+            // Dicatat waktu not masuk antrean dan waktu dibunyikan,
+            // biar ketahuan nyangkutnya di mana. Jalur bunyi tidak disentuh.
+            final jam = Stopwatch()..start();
+            final logRhy2 = <String>[];
+            void catatRhy2(String t) {
+              logRhy2.add(t);
+              if (logRhy2.length > 400) logRhy2.removeAt(0);
+            }
+            void tandaNyangkut() {
+              catatRhy2('=== TANDA NYANGKUT t=${jam.elapsedMilliseconds} ===');
+              setState(() => log = 'LOG KHUSUS RHY2\n${logRhy2.join('\n')}');
+            }
             @override void initState() {
               super.initState();
               const EventChannel('midi/events').receiveBroadcastStream().listen((e) {
@@ -125,17 +138,15 @@ jobs:
                 for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
                 tulis('SF2 siap. Preset kebaca: ${presets.length}');
                 for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
-                // Bass dipasang duluan sebelum start, semua channel.
+                // Bass dipasang duluan sebelum start, cuma di BASS saja.
                 // BASS NEW label 63/0/16, bank SF2 63x128+0 = 8064, prog 16.
+                // Di script BASS nomornya 10.
                 if (presetAda.contains('8064/16')) {
-                  for (var ch = 0; ch < 16; ch++) {
-                    await synth.selectInstrument(sfId: sfId!, channel: ch, bank: 8064, program: 16);
-                    presetTerpilih[ch] = '8064/16';
-                  }
-                  // Channel 11 aktif dari awal, tidak nunggu label.
-                  // Di script channel 11 nomornya 10.
+                  await synth.selectInstrument(sfId: sfId!, channel: 10, bank: 8064, program: 16);
+                  presetTerpilih[10] = '8064/16';
+                  // BASS aktif dari awal, tidak nunggu label.
                   aktif[10] = true;
-                  tulis('Bass siap di semua channel. Sekarang Hubungkan MIDI.');
+                  tulis('Bass siap di BASS saja. Sekarang Hubungkan MIDI.');
                 } else {
                   tulis('BASS NEW 8064/16 TIDAK ADA di SF2. Sekarang Hubungkan MIDI.');
                 }
@@ -277,7 +288,9 @@ jobs:
                 final d1 = data[i], d2 = need == 2 ? data[i + 1] : 0;
                 if (d1 >= 0x80 || d2 >= 0x80) continue;
                 i += need;
-                antrean.add([hi, ch, d1, d2]);
+                // Waktu masuk dicatat buat not RHY2 saja.
+                final tMasuk = (ch == 9 && hi == 0x90 && d2 > 0) ? jam.elapsedMilliseconds : 0;
+                antrean.add([hi, ch, d1, d2, tMasuk]);
               }
               jalankanAntrean();
             }
@@ -288,7 +301,7 @@ jobs:
               memproses = true;
               while (antrean.isNotEmpty) {
                 final e = antrean.removeAt(0);
-                await proses(e[0], e[1], e[2], e[3]);
+                await proses(e[0], e[1], e[2], e[3], e[4]);
               }
               memproses = false;
             }
@@ -304,7 +317,7 @@ jobs:
                 tulis('ch${ch + 1} preset $msbSf/$lsbSf/$prog TIDAK ADA di SF2');
               }
             }
-            Future<void> proses(int hi, int ch, int d1, int d2) async {
+            Future<void> proses(int hi, int ch, int d1, int d2, int tMasuk) async {
               if (sfId == null) return;
               if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
               if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
@@ -340,11 +353,18 @@ jobs:
               }
               if (aktif[ch] != true) {
                 if (hi == 0x90 && d2 > 0) tulis('ch${ch + 1} not $d1 vel $d2 DIBUANG, channel belum aktif');
+                if (ch == 9 && hi == 0x90 && d2 > 0) {
+                  catatRhy2('masuk=$tMasuk bunyi=- not=$d1 vel=$d2 DIBUANG');
+                }
                 if (hi == 0xB0) tulis('ch${ch + 1} CC$d1 = $d2 DIBUANG, channel belum aktif');
                 return;
               }
               if (hi == 0x90 && d2 > 0) {
                 tulis('ch${ch + 1} not $d1 vel $d2 bunyi');
+                if (ch == 9) {
+                  final tBunyi = jam.elapsedMilliseconds;
+                  catatRhy2('masuk=$tMasuk bunyi=$tBunyi antre=${tBunyi - tMasuk} not=$d1 vel=$d2');
+                }
                 (bunyi[ch] ??= {}).add(d1);
                 synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
               } else if (hi == 0xB0) {
@@ -366,6 +386,8 @@ jobs:
                 ElevatedButton(onPressed: hubungMidi, child: const Text('2. Hubungkan MIDI')),
                 const SizedBox(height: 10),
                 ElevatedButton(onPressed: convertStyle, child: const Text('3. Convert Style')),
+                const SizedBox(height: 10),
+                ElevatedButton(onPressed: tandaNyangkut, child: const Text('TANDA NYANGKUT')),
                 const SizedBox(height: 16),
                 Expanded(child: Container(width: double.infinity, padding: const EdgeInsets.all(12),
                   color: const Color(0xFF222222),
