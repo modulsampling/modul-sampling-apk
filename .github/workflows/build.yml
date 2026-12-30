@@ -18,7 +18,7 @@ jobs:
         run: |
           flutter create --platforms=android --org com.modul app
           cd app
-          flutter pub add flutter_midi_pro file_picker shared_preferences
+          flutter pub add flutter_midi_pro file_picker
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle.kts
           sed -i 's|</manifest>|<uses-feature android:name="android.software.midi" android:required="false"/><uses-feature android:name="android.hardware.usb.host" android:required="false"/></manifest>|' android/app/src/main/AndroidManifest.xml
           cat > android/app/src/main/kotlin/com/modul/app/MainActivity.kt <<'KOTLIN'
@@ -63,12 +63,12 @@ jobs:
           KOTLIN
           cat > lib/main.dart <<'DART'
           import 'dart:async';
+          import 'dart:io';
           import 'dart:typed_data';
           import 'package:flutter/material.dart';
           import 'package:flutter/services.dart';
           import 'package:file_picker/file_picker.dart';
           import 'package:flutter_midi_pro/flutter_midi_pro.dart';
-          import 'package:shared_preferences/shared_preferences.dart';
           // Daftar 54 voice sampling dari tampilan keyboard, PC sudah dikurangi 1 semua.
           // [label msb,lsb,prog, alamat SF2 msb,lsb,prog]
           const daftar = [
@@ -87,19 +87,6 @@ jobs:
             [63,8,18,63,8,18],[63,8,19,63,8,19],[63,8,20,63,8,20],[63,8,21,63,8,21],
             [63,8,22,63,8,22],[63,8,28,63,8,28],
           ];
-          // 37 label kendang, format msb/lsb/prog, prog sudah dikurangi 1.
-          // DUT+PLO+JAI, KENDANG JAWA, RAMPAX, Cobra V1 V2, DUT, BIJIAN A-Z,
-          // KOPLO, KEMPUL pakai angka. KEMPUL polos 63/0/15 BUKAN kendang.
-          const labelKendang = {
-            '62/0/4','62/0/7','62/0/10','62/1/9','62/1/10',
-            '62/12/0','62/12/1','62/12/2','62/12/3','62/12/4','62/12/5',
-            '62/12/6','62/12/7','62/12/8','62/12/9','62/12/10','62/12/11',
-            '62/12/16','62/12/18','62/8/30',
-            '63/8/4','63/8/6','63/8/7','63/8/8','63/8/9','63/8/10',
-            '63/8/11','63/8/12',
-            '63/8/13','63/8/15','63/8/16','63/8/17','63/8/18','63/8/19',
-            '63/8/20','63/8/21','63/8/22',
-          };
           void main() => runApp(const MaterialApp(home: Home()));
           class Home extends StatefulWidget { const Home({super.key}); @override State<Home> createState() => _Home(); }
           class _Home extends State<Home> {
@@ -108,9 +95,6 @@ jobs:
             String log = 'Siap. Pilih SF2 master, Hubungkan MIDI, play style.';
             final bank = <int, List<int?>>{};
             final aktif = <int, bool>{};
-            // Channel yang label terakhirnya kendang. Ikut label,
-            // bukan nomor channel, jadi kendang pindah part tetap kena trim.
-            final kendangCh = <int, bool>{};
             final bunyi = <int, Set<int>>{};
             final presetAda = <String>{};
             final presetTerpilih = <int, String>{};
@@ -118,87 +102,12 @@ jobs:
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
-            // Gain Sampling dalam persen. 100 = normal kayak sebelumnya.
-            // Kesimpan, jadi tutup buka APK angkanya tetap.
-            int gain = 100;
-            Timer? tahanGain;
-            // Trim Kendang dalam persen. 100 = normal.
-            // Cuma nyentuh 37 label kendang, yang lain diam.
-            int trimKendang = 100;
-            Timer? tahanTrim;
-            Future<void> muatGain() async {
-              final p = await SharedPreferences.getInstance();
-              setState(() {
-                gain = p.getInt('gain') ?? 100;
-                trimKendang = p.getInt('trimKendang') ?? 100;
-              });
-            }
-            Future<void> setGain(int v) async {
-              setState(() => gain = v.clamp(50, 300));
-              final p = await SharedPreferences.getInstance();
-              await p.setInt('gain', gain);
-              if (sfId != null) await synth.setMasterGain(gain / 100);
-            }
-            Future<void> setTrimKendang(int v) async {
-              setState(() => trimKendang = v.clamp(50, 200));
-              final p = await SharedPreferences.getInstance();
-              await p.setInt('trimKendang', trimKendang);
-            }
-            Widget tombolGain(String teks, int langkah) => GestureDetector(
-              onTap: () => setGain(gain + langkah),
-              onLongPressStart: (_) {
-                tahanGain?.cancel();
-                tahanGain = Timer.periodic(const Duration(milliseconds: 150), (_) => setGain(gain + langkah));
-              },
-              onLongPressEnd: (_) => tahanGain?.cancel(),
-              child: Container(width: 72, height: 56, alignment: Alignment.center,
-                decoration: BoxDecoration(color: const Color(0xFF333333), borderRadius: BorderRadius.circular(12)),
-                child: Text(teks, style: const TextStyle(color: Colors.white, fontSize: 28))),
-            );
-            Widget tombolTrim(String teks, int langkah) => GestureDetector(
-              onTap: () => setTrimKendang(trimKendang + langkah),
-              onLongPressStart: (_) {
-                tahanTrim?.cancel();
-                tahanTrim = Timer.periodic(const Duration(milliseconds: 150), (_) => setTrimKendang(trimKendang + langkah));
-              },
-              onLongPressEnd: (_) => tahanTrim?.cancel(),
-              child: Container(width: 72, height: 56, alignment: Alignment.center,
-                decoration: BoxDecoration(color: const Color(0xFF333333), borderRadius: BorderRadius.circular(12)),
-                child: Text(teks, style: const TextStyle(color: Colors.white, fontSize: 28))),
-            );
             // Log mati. Kasus bass sudah clear, log cuma dihidupkan
             // lagi kalau ada kasus baru yang perlu dicek.
             bool diamLog = true;
             void tulis(String t) { if (!diamLog) setState(() => log += '\n$t'); }
-            // Log label. Tiap label yang masuk dicatat apa adanya,
-            // channel dan MSB/LSB/PC lengkap. Cuma mencatat,
-            // jalur bunyi tidak disentuh.
-            void catatLabel(String t) { setState(() => log += '\n$t'); }
-            // Log khusus RHY2 saja. Di script RHY2 nomornya 9.
-            // Dicatat waktu not masuk antrean dan waktu dibunyikan,
-            // biar ketahuan nyangkutnya di mana. Jalur bunyi tidak disentuh.
-            final jam = Stopwatch()..start();
-            final logRhy2 = <String>[];
-            void catatRhy2(String t) {
-              logRhy2.add(t);
-              if (logRhy2.length > 400) logRhy2.removeAt(0);
-            }
-            // Log khusus pan. Catat CC10 semua channel yang benar-benar
-            // diterima HP, plus nada RHY1, RHY2, BASS. Jalur bunyi
-            // tidak disentuh, cuma mencatat.
-            final logPan = <String>[];
-            void catatPan(String t) {
-              logPan.add(t);
-              if (logPan.length > 400) logPan.removeAt(0);
-            }
-            void tandaNyangkut() {
-              catatRhy2('=== TANDA NYANGKUT t=${jam.elapsedMilliseconds} ===');
-              catatPan('=== TANDA t=${jam.elapsedMilliseconds} ===');
-              setState(() => log = 'LOG KHUSUS RHY2\n${logRhy2.join('\n')}\n\nLOG PAN\n${logPan.join('\n')}');
-            }
             @override void initState() {
               super.initState();
-              muatGain();
               const EventChannel('midi/events').receiveBroadcastStream().listen((e) {
                 if (e is Uint8List) terima(e);
               });
@@ -210,24 +119,21 @@ jobs:
                 if (path == null) return;
                 tulis('Memuat SF2 ...');
                 await synth.init(sampleRate: 48000, bufferSize: 64, polyphony: 64);
-                // Gain dipasang ulang tiap init, karena init membalikkan
-                // gain synth ke normal.
-                await synth.setMasterGain(gain / 100);
                 sfId = await synth.loadSoundfontFile(filePath: path, bank: 62, program: 2);
                 final presets = await synth.getPresets(sfId!);
                 presetAda.clear();
                 for (final p in presets) { presetAda.add('${p.bank}/${p.program}'); }
                 tulis('SF2 siap. Preset kebaca: ${presets.length}');
                 for (final p in presets.take(60)) { tulis('preset bank ${p.bank} prog ${p.program} ${p.name}'); }
-                // Bass dipasang duluan sebelum start, cuma di BASS saja.
+                // Bass dipasang duluan sebelum start, cuma di channel 11 saja.
                 // BASS NEW label 63/0/16, bank SF2 63x128+0 = 8064, prog 16.
-                // Di script BASS nomornya 10.
+                // Di script channel 11 nomornya 10.
                 if (presetAda.contains('8064/16')) {
                   await synth.selectInstrument(sfId: sfId!, channel: 10, bank: 8064, program: 16);
                   presetTerpilih[10] = '8064/16';
-                  // BASS aktif dari awal, tidak nunggu label.
+                  // Channel 11 aktif dari awal, tidak nunggu label.
                   aktif[10] = true;
-                  tulis('Bass siap di BASS saja. Sekarang Hubungkan MIDI.');
+                  tulis('Bass siap di channel 11 saja. Sekarang Hubungkan MIDI.');
                 } else {
                   tulis('BASS NEW 8064/16 TIDAK ADA di SF2. Sekarang Hubungkan MIDI.');
                 }
@@ -238,6 +144,110 @@ jobs:
                 final r = await const MethodChannel('midi/cmd').invokeMethod<String>('connect');
                 tulis(r ?? 'MIDI tidak menjawab');
               } catch (e) { tulis('ERROR MIDI: $e'); }
+            }
+            // Convert Style: sisipkan penanda satu 64/0/0 di depan label asli
+            // track sampling. Label asli tetap utuh, not tidak digeser.
+            Future<void> convertStyle() async {
+              try {
+                final files = await FilePicker.pickFiles(type: FileType.any);
+                final path = files.isEmpty ? null : files.single.path;
+                if (path == null) return;
+                final asli = await File(path).readAsBytes();
+                final hasil = convertBytes(asli);
+                if (hasil == null) { tulis('Convert gagal: file bukan style/MIDI yang kebaca'); return; }
+                final nama = files.single.name;
+                final titik = nama.lastIndexOf('.');
+                final namaBaru = titik > 0 ? '${nama.substring(0, titik)}_MODUL${nama.substring(titik)}' : '${nama}_MODUL';
+                final simpan = await FilePicker.saveFile(fileName: namaBaru, bytes: hasil.bytes);
+                tulis('Convert beres: ${hasil.diganti} label sampling dikasih penanda 64/0/0 di depannya.');
+                tulis(simpan == null ? 'Penyimpanan dibatalkan' : 'Tersimpan: $simpan');
+              } catch (e) { tulis('ERROR Convert: $e'); }
+            }
+            ({Uint8List bytes, int diganti})? convertBytes(Uint8List data) {
+              if (data.length < 14 || String.fromCharCodes(data.sublist(0, 4)) != 'MThd') return null;
+              final out = BytesBuilder();
+              var pos = 0, diganti = 0;
+              int u32(int p) => (data[p] << 24) | (data[p+1] << 16) | (data[p+2] << 8) | data[p+3];
+              while (pos + 8 <= data.length) {
+                final id = String.fromCharCodes(data.sublist(pos, pos + 4));
+                final len = u32(pos + 4);
+                if (pos + 8 + len > data.length) break;
+                final isi = data.sublist(pos + 8, pos + 8 + len);
+                if (id == 'MTrk') {
+                  final r = convertTrack(isi);
+                  diganti += r.diganti;
+                  out.add(data.sublist(pos, pos + 4));
+                  out.add([(r.bytes.length >> 24) & 255, (r.bytes.length >> 16) & 255, (r.bytes.length >> 8) & 255, r.bytes.length & 255]);
+                  out.add(r.bytes);
+                } else {
+                  out.add(data.sublist(pos, pos + 8 + len));
+                }
+                pos += 8 + len;
+              }
+              if (pos < data.length) out.add(data.sublist(pos));
+              return (bytes: out.toBytes(), diganti: diganti);
+            }
+            ({Uint8List bytes, int diganti}) convertTrack(Uint8List t) {
+              final ev = <List<int>>[];
+              final info = <List<int>>[];
+              var i = 0, run = 0;
+              while (i < t.length) {
+                final mulai = i;
+                while (i < t.length && t[i] >= 0x80) i++;
+                i++;
+                if (i > t.length) break;
+                var status = t[i];
+                if (status >= 0x80) { i++; if (status < 0xF0) run = status; }
+                else status = run;
+                int d1 = -1, d2 = -1;
+                if (status == 0xFF) {
+                  if (i >= t.length) break;
+                  i++;
+                  var n = 0;
+                  while (i < t.length) { final b = t[i++]; n = (n << 7) | (b & 0x7F); if (b < 0x80) break; }
+                  i += n;
+                } else if (status == 0xF0 || status == 0xF7) {
+                  var n = 0;
+                  while (i < t.length) { final b = t[i++]; n = (n << 7) | (b & 0x7F); if (b < 0x80) break; }
+                  i += n;
+                } else {
+                  final hi = status & 0xF0;
+                  final need = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
+                  if (i + need > t.length) break;
+                  d1 = t[i]; if (need == 2) d2 = t[i + 1];
+                  i += need;
+                }
+                ev.add(t.sublist(mulai, i).toList());
+                info.add([status, d1, d2]);
+              }
+              var diganti = 0;
+              final msb = <int, int>{}, lsb = <int, int>{};
+              final idxMsb = <int, int>{};
+              final sisip = <int, List<List<int>>>{};
+              for (var k = 0; k < ev.length; k++) {
+                final status = info[k][0], hi = status & 0xF0, ch = status & 0x0F;
+                if (hi == 0xB0 && info[k][1] == 0) { msb[ch] = info[k][2]; idxMsb[ch] = k; }
+                else if (hi == 0xB0 && info[k][1] == 32) { lsb[ch] = info[k][2]; }
+                else if (hi == 0xC0 && msb.containsKey(ch)) {
+                  final m = msb[ch]!, l = lsb[ch] ?? 0, p = info[k][1];
+                  final cocok = daftar.any((d) => d[0] == m && d[1] == l && d[2] == p);
+                  if (cocok && idxMsb[ch] != null) {
+                    sisip[idxMsb[ch]!] = [
+                      [0, 0xB0 | ch, 0, 64],
+                      [0, 0xB0 | ch, 32, 0],
+                      [0, 0xC0 | ch, 0],
+                    ];
+                    diganti++;
+                  }
+                  msb.remove(ch); lsb.remove(ch); idxMsb.remove(ch);
+                }
+              }
+              final out = BytesBuilder();
+              for (var k = 0; k < ev.length; k++) {
+                if (sisip.containsKey(k)) { for (final s in sisip[k]!) out.add(s); }
+                out.add(ev[k]);
+              }
+              return (bytes: out.toBytes(), diganti: diganti);
             }
             void terima(Uint8List data) {
               var i = 0;
@@ -265,9 +275,7 @@ jobs:
                 final d1 = data[i], d2 = need == 2 ? data[i + 1] : 0;
                 if (d1 >= 0x80 || d2 >= 0x80) continue;
                 i += need;
-                // Waktu masuk dicatat buat not RHY2 saja.
-                final tMasuk = (ch == 9 && hi == 0x90 && d2 > 0) ? jam.elapsedMilliseconds : 0;
-                antrean.add([hi, ch, d1, d2, tMasuk]);
+                antrean.add([hi, ch, d1, d2]);
               }
               jalankanAntrean();
             }
@@ -278,7 +286,7 @@ jobs:
               memproses = true;
               while (antrean.isNotEmpty) {
                 final e = antrean.removeAt(0);
-                await proses(e[0], e[1], e[2], e[3], e[4]);
+                await proses(e[0], e[1], e[2], e[3]);
               }
               memproses = false;
             }
@@ -294,24 +302,14 @@ jobs:
                 tulis('ch${ch + 1} preset $msbSf/$lsbSf/$prog TIDAK ADA di SF2');
               }
             }
-            Future<void> proses(int hi, int ch, int d1, int d2, int tMasuk) async {
+            Future<void> proses(int hi, int ch, int d1, int d2) async {
               if (sfId == null) return;
-              // Catatan pan saja, tidak mengubah bunyi.
-              if (hi == 0xB0 && d1 == 10) {
-                catatPan('t=${jam.elapsedMilliseconds} ch${ch + 1} CC10=$d2');
-              }
-              if (hi == 0x90 && d2 > 0 && (ch == 8 || ch == 9 || ch == 10)) {
-                catatPan('t=${jam.elapsedMilliseconds} ch${ch + 1} not=$d1 vel=$d2');
-              }
               if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
               if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
               if (hi == 0xC0) {
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
                 final msb = b[0], lsb = b[1] ?? 0;
-                // Label dicatat apa adanya sebelum diapa-apakan.
-                // msb kosong tampil null, itu juga petunjuk.
-                catatLabel('ch${ch + 1} label $msb/$lsb/$d1');
                 // Penanda satu 64/0/0: aba-aba start awal.
                 // Bukan syarat bunyi, bunyi tetap ikut label asli sesudahnya.
                 if (msb == 64 && lsb == 0 && d1 == 0) {
@@ -322,15 +320,11 @@ jobs:
                 final urut = daftar.indexWhere((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
                 if (urut >= 0) {
                   aktif[ch] = true;
-                  // Tandai channel ini lagi megang kendang atau bukan,
-                  // buat trim. Ganti label, tandanya ikut ganti.
-                  kendangCh[ch] = labelKendang.contains('$msb/$lsb/$d1');
                   final d = daftar[urut];
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
                   await pilihPreset(ch, d[3], d[4], d[5]);
                 } else if (msb != null) {
                   aktif[ch] = false;
-                  kendangCh[ch] = false;
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
                 }
                 return;
@@ -344,26 +338,13 @@ jobs:
               }
               if (aktif[ch] != true) {
                 if (hi == 0x90 && d2 > 0) tulis('ch${ch + 1} not $d1 vel $d2 DIBUANG, channel belum aktif');
-                if (ch == 9 && hi == 0x90 && d2 > 0) {
-                  catatRhy2('masuk=$tMasuk bunyi=- not=$d1 vel=$d2 DIBUANG');
-                }
                 if (hi == 0xB0) tulis('ch${ch + 1} CC$d1 = $d2 DIBUANG, channel belum aktif');
                 return;
               }
               if (hi == 0x90 && d2 > 0) {
                 tulis('ch${ch + 1} not $d1 vel $d2 bunyi');
-                if (ch == 9) {
-                  final tBunyi = jam.elapsedMilliseconds;
-                  catatRhy2('masuk=$tMasuk bunyi=$tBunyi antre=${tBunyi - tMasuk} not=$d1 vel=$d2');
-                }
                 (bunyi[ch] ??= {}).add(d1);
-                // Trim kendang: velocity not kendang dikali persen trim.
-                // Mentok 127, itu batas MIDI. Selain kendang, velocity asli.
-                var vel = d2;
-                if (kendangCh[ch] == true && trimKendang != 100) {
-                  vel = (d2 * trimKendang / 100).round().clamp(1, 127);
-                }
-                synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: vel);
+                synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
               } else if (hi == 0xB0) {
                 tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
@@ -381,40 +362,6 @@ jobs:
                 ElevatedButton(onPressed: pilihSf2, child: const Text('1. Pilih SF2 Master')),
                 const SizedBox(height: 10),
                 ElevatedButton(onPressed: hubungMidi, child: const Text('2. Hubungkan MIDI')),
-                const SizedBox(height: 16),
-                const Text('Gain Sampling', style: TextStyle(color: Colors.white, fontSize: 16)),
-                const SizedBox(height: 8),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  tombolGain('-', -5),
-                  SizedBox(width: 120, child: Text('$gain%', textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 36))),
-                  tombolGain('+', 5),
-                ]),
-                const SizedBox(height: 8),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  for (final p in [100, 125, 150, 175, 200])
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: ElevatedButton(onPressed: () => setGain(p), child: Text('$p'))),
-                ]),
-                Slider(value: gain.toDouble(), min: 50, max: 300, divisions: 50,
-                  onChanged: (v) => setGain(v.round())),
-                const Text('Trim Kendang', style: TextStyle(color: Colors.white, fontSize: 16)),
-                const SizedBox(height: 8),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  tombolTrim('-', -5),
-                  SizedBox(width: 120, child: Text('$trimKendang%', textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 36))),
-                  tombolTrim('+', 5),
-                ]),
-                const SizedBox(height: 8),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  for (final p in [100, 125, 150, 175, 200])
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: ElevatedButton(onPressed: () => setTrimKendang(p), child: Text('$p'))),
-                ]),
-                Slider(value: trimKendang.toDouble(), min: 50, max: 200, divisions: 30,
-                  onChanged: (v) => setTrimKendang(v.round())),
-                ElevatedButton(onPressed: tandaNyangkut, child: const Text('TANDA NYANGKUT')),
                 const SizedBox(height: 16),
                 Expanded(child: Container(width: double.infinity, padding: const EdgeInsets.all(12),
                   color: const Color(0xFF222222),
