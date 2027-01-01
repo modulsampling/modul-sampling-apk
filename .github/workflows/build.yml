@@ -99,6 +99,13 @@ jobs:
             final presetAda = <String>{};
             final presetTerpilih = <int, String>{};
             final antrean = <List<int>>[];
+            // Penanda channel yang sedang pakai voice DUT 62/12,
+            // dan volume track terakhir tiap channel.
+            final dut = <int, bool>{};
+            final volTerakhir = <int, int>{};
+            // Gain DUT naik sekitar 8,2 dB: volume dikali 1,603,
+            // mentok 127. CC7 80 jadi 127.
+            int volDut(int v) { final n = (v * 1.603).round(); return n > 127 ? 127 : n; }
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
@@ -306,6 +313,9 @@ jobs:
               if (sfId == null) return;
               if (hi == 0xB0 && d1 == 0) { (bank[ch] ??= [null, null])[0] = d2; return; }
               if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
+              // Volume track dicatat dulu, karena CC7 datang
+              // sebelum label voice-nya.
+              if (hi == 0xB0 && d1 == 7) volTerakhir[ch] = d2;
               if (hi == 0xC0) {
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
@@ -320,11 +330,18 @@ jobs:
                 final urut = daftar.indexWhere((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
                 if (urut >= 0) {
                   aktif[ch] = true;
+                  dut[ch] = (msb == 62 && lsb == 12);
                   final d = daftar[urut];
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
                   await pilihPreset(ch, d[3], d[4], d[5]);
+                  // Voice DUT: volume yang sudah dicatat tadi
+                  // dikirim ulang dengan gain naik.
+                  if (dut[ch] == true && volTerakhir[ch] != null && volTerakhir[ch] != 0) {
+                    synth.controlChange(sfId: sfId!, channel: ch, controller: 7, value: volDut(volTerakhir[ch]!));
+                  }
                 } else if (msb != null) {
                   aktif[ch] = false;
+                  dut[ch] = false;
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
                 }
                 return;
@@ -350,7 +367,10 @@ jobs:
                 tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
                 if (d1 == 7 && d2 == 0) return;
-                synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: d2);
+                // Channel DUT: CC7 dinaikkan gain-nya,
+                // channel lain diteruskan apa adanya.
+                final nilai = (d1 == 7 && dut[ch] == true) ? volDut(d2) : d2;
+                synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: nilai);
               } else if (hi == 0xE0) {
                 synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
               }
