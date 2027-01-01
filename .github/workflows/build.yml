@@ -125,6 +125,15 @@ jobs:
             // seperti semula. Bass CC11-nya tetap 127.
             // Di script channel 11 nomornya 10.
             int cc11Balik(int ch) => ch == 10 ? 127 : 96;
+            // Karakter bass ngejar ori: petikannya dinaikkan,
+            // dengung tengahnya diturunkan.
+            // CC74 = terang/petik, CC71 = dengung.
+            // 64 itu posisi tengah, tidak berubah.
+            // Cuma channel 11 saja, di script nomornya 10.
+            void karakterBass() {
+              synth.controlChange(sfId: sfId!, channel: 10, controller: 74, value: 90);
+              synth.controlChange(sfId: sfId!, channel: 10, controller: 71, value: 35);
+            }
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
@@ -163,6 +172,8 @@ jobs:
                   presetTerpilih[10] = '8064/16';
                   // Channel 11 aktif dari awal, tidak nunggu label.
                   aktif[10] = true;
+                  // Karakter bass dipasang sekalian dari awal.
+                  karakterBass();
                   tulis('Bass siap di channel 11 saja. Sekarang Hubungkan MIDI.');
                 } else {
                   tulis('BASS NEW 8064/16 TIDAK ADA di SF2. Sekarang Hubungkan MIDI.');
@@ -402,6 +413,9 @@ jobs:
               } else if (hi == 0xB0) {
                 tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
+                // CC71/CC74 dari keyboard buat bass tidak diteruskan,
+                // biar setting karakter bass tidak ketimpa.
+                if (ch == 10 && (d1 == 71 || d1 == 74)) { karakterBass(); return; }
                 if (d1 == 7 && d2 == 0) return;
                 // CC7 bass ch11 pakai volBass, CC7 DUT mentok 127,
                 // CC7 non-DUT dikompensasi. CC11 selain bass
