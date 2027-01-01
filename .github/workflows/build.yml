@@ -111,6 +111,12 @@ jobs:
             // ikut naik kena master gain. CC7 kurvanya kuadrat,
             // jadi nilainya dikali 0,804.
             int volLain(int v) => (v * 0.804).round();
+            // Gain bass channel 11 saja, naik 8,52 dB dari kondisi
+            // sebelumnya, sesuai selisih RMS bass modul -29,78
+            // ke bass ori -21,26. Sebelumnya bass kena volLain
+            // 0,804, sekarang 0,804 x 1,634 = 1,314, mentok 127.
+            // Di script channel 11 nomornya 10.
+            int volBass(int v) { final n = (v * 1.314).round(); return n > 127 ? 127 : n; }
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
@@ -348,10 +354,11 @@ jobs:
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
                   await pilihPreset(ch, d[3], d[4], d[5]);
                   // Volume yang sudah dicatat tadi dikirim ulang:
-                  // DUT mentok 127, non-DUT dikompensasi volLain
+                  // bass ch11 pakai volBass, DUT mentok 127,
+                  // non-DUT dikompensasi volLain
                   // biar tidak ikut naik kena master gain.
                   if (volTerakhir[ch] != null && volTerakhir[ch] != 0) {
-                    final nilai = dut[ch] == true ? volDut(volTerakhir[ch]!) : volLain(volTerakhir[ch]!);
+                    final nilai = ch == 10 ? volBass(volTerakhir[ch]!) : (dut[ch] == true ? volDut(volTerakhir[ch]!) : volLain(volTerakhir[ch]!));
                     synth.controlChange(sfId: sfId!, channel: ch, controller: 7, value: nilai);
                   }
                 } else if (msb != null) {
@@ -382,9 +389,10 @@ jobs:
                 tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
                 if (d1 == 7 && d2 == 0) return;
-                // CC7 DUT mentok 127, CC7 non-DUT dikompensasi,
+                // CC7 bass ch11 pakai volBass, CC7 DUT mentok 127,
+                // CC7 non-DUT dikompensasi,
                 // CC lain diteruskan apa adanya.
-                final nilai = d1 == 7 ? (dut[ch] == true ? volDut(d2) : volLain(d2)) : d2;
+                final nilai = d1 == 7 ? (ch == 10 ? volBass(d2) : (dut[ch] == true ? volDut(d2) : volLain(d2))) : d2;
                 synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: nilai);
               } else if (hi == 0xE0) {
                 synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
