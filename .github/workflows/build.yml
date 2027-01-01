@@ -139,15 +139,13 @@ jobs:
             // lewat CC11, nilainya 96, biar bunyinya balik persis
             // seperti semula. Bass CC11-nya tetap 127.
             // Di script channel 11 nomornya 10.
-            // Rombongan kendang selain DUT: selisih rekaman
-            // ori -15,44 ke modul -30,82, kurang 15,38 dB.
-            // CC11 rombongan ini dibalikin dari 96 ke 127,
-            // naik 4,84 dB. Sisanya 10,54 dB dari master
-            // yang dinaikkan lagi di pilihSf2.
-            // Yang lain diturunkan balik 10,54 dB lewat CC11:
-            // bass dari 127 jadi 69, selain bass dari 96 jadi 52,
-            // biar DUT, bass, dan yang lain tetap seperti semula.
-            int cc11Balik(int ch) => kendang[ch] == true ? 127 : (ch == 10 ? 69 : 52);
+            // Rombongan kendang selain DUT: hasil revisi kemarin
+            // -12,42, kelebihan 3,02 dB dari ori -15,44.
+            // Jadi CC11 rombongan ini 107, bukan 127,
+            // turun pas 3,02 dB.
+            // Yang lain tetap: bass 69, selain bass 52,
+            // biar DUT, bass, dan yang lain tidak berubah.
+            int cc11Balik(int ch) => kendang[ch] == true ? 107 : (ch == 10 ? 69 : 52);
             // Karakter bass ngejar ori: petikannya dinaikkan,
             // dengung tengahnya diturunkan.
             // CC74 = terang/petik, CC71 = dengung.
@@ -402,9 +400,9 @@ jobs:
                   final d = daftar[urut];
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
                   await pilihPreset(ch, d[3], d[4], d[5]);
-                  // Rombongan kendang selain DUT CC11-nya 127
-                  // biar naiknya full. Bass 69, yang lain 52,
-                  // biar bunyinya tetap seperti semula.
+                  // Rombongan kendang selain DUT CC11-nya 107,
+                  // turun 3,02 dB dari kemarin biar sama kayak ori.
+                  // Bass 69, yang lain 52, tetap seperti semula.
                   synth.controlChange(sfId: sfId!, channel: ch, controller: 11, value: cc11Balik(ch));
                   // Volume yang sudah dicatat tadi dikirim ulang:
                   // bass ch11 pakai volBass, DUT mentok 127,
@@ -448,11 +446,12 @@ jobs:
                 if (d1 == 7 && d2 == 0) return;
                 // CC7 bass ch11 pakai volBass, CC7 DUT mentok 127,
                 // CC7 non-DUT dikompensasi.
-                // CC11 rombongan kendang selain DUT diteruskan full,
+                // CC11 rombongan kendang selain DUT dikali 0,841,
+                // turun 3,02 dB dari kemarin.
                 // CC11 bass dikali 0,545, CC11 yang lain dikali 0,413,
                 // biar tidak naik lagi kena master.
                 // CC lain diteruskan apa adanya.
-                final nilai = d1 == 7 ? (ch == 10 ? volBass(d2) : (dut[ch] == true ? volDut(d2) : volLain(d2))) : (d1 == 11 ? (kendang[ch] == true ? d2 : (ch == 10 ? (d2 * 0.545).round() : (d2 * 0.413).round())) : d2);
+                final nilai = d1 == 7 ? (ch == 10 ? volBass(d2) : (dut[ch] == true ? volDut(d2) : volLain(d2))) : (d1 == 11 ? (kendang[ch] == true ? (d2 * 0.841).round() : (ch == 10 ? (d2 * 0.545).round() : (d2 * 0.413).round())) : d2);
                 synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: nilai);
               } else if (hi == 0xE0) {
                 synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
