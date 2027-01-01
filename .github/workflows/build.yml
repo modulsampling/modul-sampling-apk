@@ -103,9 +103,14 @@ jobs:
             // dan volume track terakhir tiap channel.
             final dut = <int, bool>{};
             final volTerakhir = <int, int>{};
-            // Gain DUT dikali 2,37, naik sekitar 7,5 dB,
-            // biar sama kayak DUT ori. Mentok 127.
+            // Gain DUT: CC7 DUT tetap mentok 127 seperti sebelumnya.
+            // Kenaikan 3,78 dB-nya dari master gain 1,545 di pilihSf2,
+            // sesuai selisih RMS rekaman -19,87 ke DUT ori -16,09.
             int volDut(int v) { final n = (v * 2.37).round(); return n > 127 ? 127 : n; }
+            // Channel non-DUT diturunkan setara 3,78 dB biar tidak
+            // ikut naik kena master gain. CC7 kurvanya kuadrat,
+            // jadi nilainya dikali 0,804.
+            int volLain(int v) => (v * 0.804).round();
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
@@ -126,6 +131,9 @@ jobs:
                 if (path == null) return;
                 tulis('Memuat SF2 ...');
                 await synth.init(sampleRate: 48000, bufferSize: 64, polyphony: 64);
+                // Master gain 1,545 = naik 3,78 dB buat DUT.
+                // Channel lain dikompensasi lewat volLain.
+                await synth.setMasterGain(1.545);
                 sfId = await synth.loadSoundfontFile(filePath: path, bank: 62, program: 2);
                 final presets = await synth.getPresets(sfId!);
                 presetAda.clear();
@@ -339,10 +347,12 @@ jobs:
                   final d = daftar[urut];
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
                   await pilihPreset(ch, d[3], d[4], d[5]);
-                  // Voice DUT: volume yang sudah dicatat tadi
-                  // dikirim ulang dengan gain naik.
-                  if (dut[ch] == true && volTerakhir[ch] != null && volTerakhir[ch] != 0) {
-                    synth.controlChange(sfId: sfId!, channel: ch, controller: 7, value: volDut(volTerakhir[ch]!));
+                  // Volume yang sudah dicatat tadi dikirim ulang:
+                  // DUT mentok 127, non-DUT dikompensasi volLain
+                  // biar tidak ikut naik kena master gain.
+                  if (volTerakhir[ch] != null && volTerakhir[ch] != 0) {
+                    final nilai = dut[ch] == true ? volDut(volTerakhir[ch]!) : volLain(volTerakhir[ch]!);
+                    synth.controlChange(sfId: sfId!, channel: ch, controller: 7, value: nilai);
                   }
                 } else if (msb != null) {
                   aktif[ch] = false;
@@ -372,9 +382,9 @@ jobs:
                 tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
                 if (d1 == 7 && d2 == 0) return;
-                // Channel DUT: CC7 dinaikkan gain-nya,
-                // channel lain diteruskan apa adanya.
-                final nilai = (d1 == 7 && dut[ch] == true) ? volDut(d2) : d2;
+                // CC7 DUT mentok 127, CC7 non-DUT dikompensasi,
+                // CC lain diteruskan apa adanya.
+                final nilai = d1 == 7 ? (dut[ch] == true ? volDut(d2) : volLain(d2)) : d2;
                 synth.controlChange(sfId: sfId!, channel: ch, controller: d1, value: nilai);
               } else if (hi == 0xE0) {
                 synth.pitchBend(sfId: sfId!, channel: ch, value: (d2 << 7) | d1);
