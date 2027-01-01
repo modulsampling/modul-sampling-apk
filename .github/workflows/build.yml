@@ -103,9 +103,9 @@ jobs:
             // dan volume track terakhir tiap channel.
             final dut = <int, bool>{};
             final volTerakhir = <int, int>{};
-            // Gain DUT naik sekitar 8,2 dB: volume dikali 1,603,
-            // mentok 127. CC7 80 jadi 127.
-            int volDut(int v) { final n = (v * 1.603).round(); return n > 127 ? 127 : n; }
+            // Gain DUT dikali 2,37, naik sekitar 7,5 dB,
+            // biar sama kayak DUT ori. Mentok 127.
+            int volDut(int v) { final n = (v * 2.37).round(); return n > 127 ? 127 : n; }
             bool memproses = false;
             int? running;
             bool dalamSysex = false;
@@ -321,9 +321,14 @@ jobs:
                 bank[ch] = [null, null];
                 final msb = b[0], lsb = b[1] ?? 0;
                 // Penanda satu 64/0/0: aba-aba start awal.
-                // Bukan syarat bunyi, bunyi tetap ikut label asli sesudahnya.
+                // Channel langsung diaktifkan biar not sesudahnya
+                // tidak dibuang dan langsung bunyi pas start.
+                // Bukan syarat bunyi, bukan penentu voice,
+                // voice tetap ikut label asli sesudahnya.
+                // Preset tidak diganti, bass channel 11 tidak disentuh.
                 if (msb == 64 && lsb == 0 && d1 == 0) {
-                  tulis('ch${ch + 1} penanda 64/0/0, aba-aba start');
+                  aktif[ch] = true;
+                  tulis('ch${ch + 1} penanda 64/0/0, aba-aba start, channel aktif');
                   return;
                 }
                 // Label asli dibaca lengkap, cocok daftar 54 berarti sampling.
