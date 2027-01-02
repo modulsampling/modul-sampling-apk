@@ -145,6 +145,8 @@ jobs:
             // turun pas 3,02 dB.
             // Yang lain tetap: bass 69, selain bass 52,
             // biar DUT, bass, dan yang lain tidak berubah.
+            // Patokan script: master naik 10,54 dB buat kendang,
+            // bass turun balik 10,54 dB lewat CC11 127 jadi 69.
             int cc11Balik(int ch) => kendang[ch] == true ? 107 : (ch == 10 ? 69 : 52);
             // Karakter bass ngejar ori: petikannya dinaikkan,
             // dengung tengahnya diturunkan.
@@ -197,6 +199,10 @@ jobs:
                   aktif[10] = true;
                   // Karakter bass dipasang sekalian dari awal.
                   karakterBass();
+                  // CC11 bass 69 dikirim sekalian dari awal.
+                  // Kemarin ini bolong: cuma dikirim pas penanda/label,
+                  // jadi bass tetap 127 dan ikut naik kena master kendang.
+                  synth.controlChange(sfId: sfId!, channel: 10, controller: 11, value: 69);
                   tulis('Bass siap di channel 11 saja. Sekarang Hubungkan MIDI.');
                 } else {
                   tulis('BASS NEW 8064/16 TIDAK ADA di SF2. Sekarang Hubungkan MIDI.');
@@ -436,10 +442,17 @@ jobs:
               if (hi == 0x90 && d2 > 0) {
                 tulis('ch${ch + 1} not $d1 vel $d2 bunyi');
                 (bunyi[ch] ??= {}).add(d1);
+                // CC11 bass 69 dikirim ulang tiap not bass bunyi,
+                // biar tidak ketimpa perintah lain di tengah jalan.
+                // Cuma channel 11 saja.
+                if (ch == 10) synth.controlChange(sfId: sfId!, channel: 10, controller: 11, value: 69);
                 synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
               } else if (hi == 0xB0) {
                 tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
+                // CC121 reset khusus bass ditahan, biar CC11 bass
+                // tidak balik ke 127 lagi.
+                if (ch == 10 && d1 == 121) return;
                 // CC71/CC74 dari keyboard buat bass tidak diteruskan,
                 // biar setting karakter bass tidak ketimpa.
                 if (ch == 10 && (d1 == 71 || d1 == 74)) { karakterBass(); return; }
