@@ -96,11 +96,18 @@ jobs:
           const daftarDrum = [
             [62,0,2],
           ];
-          // TAMBAHAN 2: koreksi per not, semua 54 voice, not 0-127.
-          // Kunci pertama label voice, kunci kedua nomor not,
-          // isinya tambahan/kurangan velocity. Belum diisi hasil ukur.
-          const koreksiNot = <String, Map<int, int>>{
-            '62/0/2': {36:0, 38:0, 40:0, 42:0, 44:0, 46:0, 48:0, 50:0, 52:0, 54:0, 56:0, 58:0},
+          // REVISI 2: koreksi per not drum 62/0/2, hasil ukur 15 not.
+          // Isinya pengali velocity dari selisih dB lawan ori,
+          // velocity dikali angka ini biar turunnya pas selisihnya.
+          // F#1 -8,7dB, G#1 -11,0dB, A#1 -8,5dB, C#2 -9,0dB,
+          // D2 -3,6dB, Eb2 -6,6dB, E2 -8,1dB, F2 -8,2dB,
+          // F#2 -7,3dB, G2 -9,3dB, A2 -6,9dB, B2 -11,1dB,
+          // D3 -11,8dB, C4 -1,7dB, D4 -1,8dB.
+          const koreksiNot = <String, Map<int, double>>{
+            '62/0/2': {30:0.606, 32:0.531, 34:0.613, 37:0.596,
+              38:0.813, 39:0.684, 40:0.627, 41:0.624,
+              42:0.657, 43:0.585, 45:0.672, 47:0.528,
+              50:0.507, 60:0.907, 62:0.902},
           };
           void main() => runApp(const MaterialApp(home: Home()));
           class Home extends StatefulWidget { const Home({super.key}); @override State<Home> createState() => _Home(); }
@@ -122,10 +129,15 @@ jobs:
             final voiceCh = <int, String>{};
             final penandaTerakhir = <int, bool>{};
             int? recCh;
+            // REVISI 1: pagar rec. Label rec di style creator datang
+            // sendirian, label regist datang rombongan banyak channel.
+            // Cuma label yang sendirian yang boleh mengisi recCh.
+            Timer? recTimer;
+            int labelTerakhirMs = 0;
             final manualBunyi = <int, int>{};
             int velKoreksi(int ch, int not, int vel) {
-              final koreksi = koreksiNot[voiceCh[ch]]?[not] ?? 0;
-              final n = vel + koreksi;
+              final koreksi = koreksiNot[voiceCh[ch]]?[not] ?? 1.0;
+              final n = (vel * koreksi).round();
               return n < 1 ? 1 : (n > 127 ? 127 : n);
             }
             int volDut(int v) { final n = (v * 2.37).round(); return n > 127 ? 127 : n; }
@@ -336,6 +348,13 @@ jobs:
               if (hi == 0xB0 && d1 == 32) { (bank[ch] ??= [null, null])[1] = d2; return; }
               if (hi == 0xB0 && d1 == 7) volTerakhir[ch] = d2;
               if (hi == 0xC0) {
+                // REVISI 1: label baru datang, calon rec sebelumnya batal.
+                // Rombongan regist saling membatalkan, tidak ada yang
+                // jadi rec. Label rec sendirian lolos jadi rec.
+                recTimer?.cancel();
+                final sekarang = DateTime.now().millisecondsSinceEpoch;
+                final sendirian = sekarang - labelTerakhirMs > 500;
+                labelTerakhirMs = sekarang;
                 final b = bank[ch] ?? [null, null];
                 bank[ch] = [null, null];
                 final msb = b[0], lsb = b[1] ?? 0;
@@ -356,7 +375,9 @@ jobs:
                   kendang[ch] = daftarKendang.any((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
                   drum[ch] = daftarDrum.any((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
                   voiceCh[ch] = '$msb/$lsb/$d1';
-                  if (ch >= 8 && penandaTerakhir[ch] != true) recCh = ch;
+                  if (ch >= 8 && penandaTerakhir[ch] != true && sendirian) {
+                    recTimer = Timer(const Duration(milliseconds: 300), () { recCh = ch; });
+                  }
                   penandaTerakhir[ch] = false;
                   final d = daftar[urut];
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
