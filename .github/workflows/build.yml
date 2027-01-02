@@ -96,6 +96,12 @@ jobs:
           const daftarDrum = [
             [62,0,2],
           ];
+          // TAMBAHAN 2: koreksi per not, semua 54 voice, not 0-127.
+          // Kunci pertama label voice, kunci kedua nomor not,
+          // isinya tambahan/kurangan velocity. Belum diisi hasil ukur.
+          const koreksiNot = <String, Map<int, int>>{
+            '62/0/2': {36:0, 38:0, 40:0, 42:0, 44:0, 46:0, 48:0, 50:0, 52:0, 54:0, 56:0, 58:0},
+          };
           void main() => runApp(const MaterialApp(home: Home()));
           class Home extends StatefulWidget { const Home({super.key}); @override State<Home> createState() => _Home(); }
           class _Home extends State<Home> {
@@ -112,6 +118,16 @@ jobs:
             final kendang = <int, bool>{};
             final drum = <int, bool>{};
             final volTerakhir = <int, int>{};
+            // TAMBAHAN 1+2: voice per channel, channel rec, not manual.
+            final voiceCh = <int, String>{};
+            final penandaTerakhir = <int, bool>{};
+            int? recCh;
+            final manualBunyi = <int, int>{};
+            int velKoreksi(int ch, int not, int vel) {
+              final koreksi = koreksiNot[voiceCh[ch]]?[not] ?? 0;
+              final n = vel + koreksi;
+              return n < 1 ? 1 : (n > 127 ? 127 : n);
+            }
             int volDut(int v) { final n = (v * 2.37).round(); return n > 127 ? 127 : n; }
             int volLain(int v) => (v * 0.804).round();
             int volBass(int v) { final n = (v * 1.314).round(); return n > 127 ? 127 : n; }
@@ -327,6 +343,8 @@ jobs:
                   aktif[ch] = true;
                   kendang[ch] = false;
                   drum[ch] = false;
+                  penandaTerakhir[ch] = true;
+                  recCh = null;
                   synth.controlChange(sfId: sfId!, channel: ch, controller: 11, value: cc11Balik(ch));
                   tulis('ch${ch + 1} penanda 64/0/0, aba-aba start, channel aktif');
                   return;
@@ -337,6 +355,9 @@ jobs:
                   dut[ch] = (msb == 62 && lsb == 12);
                   kendang[ch] = daftarKendang.any((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
                   drum[ch] = daftarDrum.any((d) => d[0] == msb && d[1] == lsb && d[2] == d1);
+                  voiceCh[ch] = '$msb/$lsb/$d1';
+                  if (ch >= 8 && penandaTerakhir[ch] != true) recCh = ch;
+                  penandaTerakhir[ch] = false;
                   final d = daftar[urut];
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 ada di daftar, sampling');
                   await pilihPreset(ch, d[3], d[4], d[5]);
@@ -350,13 +371,32 @@ jobs:
                   dut[ch] = false;
                   kendang[ch] = false;
                   drum[ch] = false;
+                  voiceCh.remove(ch);
+                  if (recCh == ch) recCh = null;
+                  penandaTerakhir[ch] = false;
                   tulis('ch${ch + 1} label $msb/$lsb/$d1 tidak ada di daftar, HP diam');
                 }
                 return;
               }
               if (hi == 0x80 || (hi == 0x90 && d2 == 0)) {
+                if (ch < 8 && manualBunyi.containsKey(d1)) {
+                  final rc = manualBunyi.remove(d1)!;
+                  bunyi[rc]?.remove(d1);
+                  if (rc != 8 && rc != 9) synth.stopNote(sfId: sfId!, channel: rc, key: d1);
+                  return;
+                }
                 if (ch == 8 || ch == 9) { bunyi[ch]?.remove(d1); return; }
                 if (bunyi[ch]?.remove(d1) == true) synth.stopNote(sfId: sfId!, channel: ch, key: d1);
+                return;
+              }
+              // TAMBAHAN 1: tuts manual pas rec channel 9-16.
+              if (hi == 0x90 && d2 > 0 && ch < 8 && aktif[ch] != true && recCh != null) {
+                final rc = recCh!;
+                tulis('rec ch${rc + 1} not $d1 vel $d2 bunyi manual');
+                manualBunyi[d1] = rc;
+                (bunyi[rc] ??= {}).add(d1);
+                synth.controlChange(sfId: sfId!, channel: rc, controller: 11, value: cc11Balik(rc));
+                synth.playNote(sfId: sfId!, channel: rc, key: d1, velocity: velKoreksi(rc, d1, d2));
                 return;
               }
               if (aktif[ch] != true) {
@@ -369,7 +409,7 @@ jobs:
                 (bunyi[ch] ??= {}).add(d1);
                 if (ch == 10) synth.controlChange(sfId: sfId!, channel: 10, controller: 11, value: 69);
                 if (drum[ch] == true) synth.controlChange(sfId: sfId!, channel: ch, controller: 11, value: 75);
-                synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: d2);
+                synth.playNote(sfId: sfId!, channel: ch, key: d1, velocity: velKoreksi(ch, d1, d2));
               } else if (hi == 0xB0) {
                 tulis('ch${ch + 1} CC$d1 = $d2');
                 if (d1 == 91 || d1 == 93) return;
